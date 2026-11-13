@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -26,18 +27,24 @@ type Observation struct {
 	Err         error
 }
 type observer struct {
-	listener     net.Listener
-	server       *http.Server
-	transport    *http.Transport
-	mu           sync.Mutex
-	observations []Observation
-	connections  map[net.Conn]bool
-	cancel       context.CancelFunc
-	done         sync.WaitGroup
-	closing      bool
+	listener       net.Listener
+	server         *http.Server
+	transport      *http.Transport
+	mu             sync.Mutex
+	observations   []Observation
+	connections    map[net.Conn]bool
+	cancel         context.CancelFunc
+	done           sync.WaitGroup
+	closing        bool
+	session        *Session
+	acquisitionErr error
 }
 
 func startObserver(dir string, endpoint engine.Endpoint) (*observer, string, error) {
+	return startObserverWithSession(dir, endpoint, nil)
+}
+
+func startObserverWithSession(dir string, endpoint engine.Endpoint, session *Session) (*observer, string, error) {
 	u, err := url.Parse(endpoint.Host)
 	if err != nil || u.Scheme != "unix" || u.Host != "" || !filepath.IsAbs(u.Path) || u.RawQuery != "" || u.Fragment != "" {
 		return nil, "", fmt.Errorf("observation requires a local Unix socket")
@@ -52,7 +59,7 @@ func startObserver(dir string, endpoint engine.Endpoint) (*observer, string, err
 		return nil, "", err
 	}
 	base, cancel := context.WithCancel(context.Background())
-	o := &observer{listener: l, connections: make(map[net.Conn]bool), cancel: cancel}
+	o := &observer{listener: l, connections: make(map[net.Conn]bool), cancel: cancel, session: session}
 	o.transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", u.Path)
 		if err == nil {
@@ -77,6 +84,28 @@ func startObserver(dir string, endpoint engine.Endpoint) (*observer, string, err
 	}
 	proxy.ModifyResponse = func(resp *http.Response) error {
 		req := resp.Request
+		if req.Method == "POST" && strings.HasSuffix(req.URL.Path, "/volumes/create") && o.session != nil {
+			evidence, _ := req.Context().Value(volumeKey{}).(volumeEvidence)
+			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+				return nil
+			}
+			captured := &responseCapture{source: resp.Body}
+			registered := false
+			decodeErr := observeVolumeResponse(captured, func(name, createdAt string, labels map[string]string) {
+				if name != evidence.name {
+					return
+				}
+				registered = true
+				o.addAcquisitionError(o.session.recordVolume(name, evidence.app, evidence.absent, labels, createdAt))
+			})
+			_, _ = io.Copy(io.Discard, captured)
+			resp.Body.Close()
+			resp.Body = io.NopCloser(bytes.NewReader(captured.body.Bytes()))
+			if !registered {
+				o.addAcquisitionError(fmt.Errorf("unproven volume create response: %v", decodeErr))
+			}
+			return captured.readErr
+		}
 		if req.Method != "POST" || !strings.HasSuffix(req.URL.Path, "/containers/create") {
 			return nil
 		}
@@ -88,35 +117,49 @@ func startObserver(dir string, endpoint engine.Endpoint) (*observer, string, err
 			o.mu.Unlock()
 			return nil
 		}
-		body, e := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		resp.Body = io.NopCloser(bytes.NewReader(body))
-		var result struct {
-			ID string `json:"Id"`
-		}
-		decodeErr := json.Unmarshal(body, &result)
-		if e != nil {
+		captured := &responseCapture{source: resp.Body}
+		id, decodeErr := fixtureCreateID(captured, func(id string) error {
 			o.mu.Lock()
-			if decodeErr == nil {
-				o.observations[index].ContainerID = result.ID
-			}
-			o.observations[index].Err = fmt.Errorf("read container create response: %w", e)
+			o.observations[index].ContainerID = id
 			o.mu.Unlock()
-			return e
+			if o.session == nil {
+				return nil
+			}
+			evidence, _ := req.Context().Value(containerKey{}).(containerEvidence)
+			if evidence.anonymous || (evidence.app != "" && evidence.owner == o.session.Installation) {
+				err := o.session.recordContainer(id, evidence.app, evidence.anonymous)
+				o.addAcquisitionError(err)
+				return err
+			}
+			err := fmt.Errorf("unproven service container acquisition")
+			o.addAcquisitionError(err)
+			return err
+		})
+		_, _ = io.Copy(io.Discard, captured)
+		resp.Body.Close()
+		resp.Body = io.NopCloser(bytes.NewReader(captured.body.Bytes()))
+		if captured.readErr != nil {
+			o.mu.Lock()
+			o.observations[index].Err = fmt.Errorf("read container create response: %w", captured.readErr)
+			o.mu.Unlock()
+			return captured.readErr
 		}
-		if decodeErr != nil || result.ID == "" {
+		if decodeErr != nil || id == "" {
+			if o.session != nil && id == "" {
+				o.addAcquisitionError(fmt.Errorf("unproven container create response"))
+			}
 			o.mu.Lock()
 			o.observations[index].Err = fmt.Errorf("container create response has no valid ID")
 			o.mu.Unlock()
 			return nil
 		}
-		obs := Observation{ContainerID: result.ID, Image: Image{Declared: declared}, Err: fmt.Errorf("container inspection interrupted")}
+		obs := Observation{ContainerID: id, Image: Image{Declared: declared}, Err: fmt.Errorf("container inspection interrupted")}
 		o.mu.Lock()
 		o.observations[index] = obs
 		o.mu.Unlock()
 		ctx, cancel := context.WithTimeout(base, 5*time.Second)
 		defer cancel()
-		inspect, _ := http.NewRequestWithContext(ctx, "GET", "http://docker/containers/"+url.PathEscape(result.ID)+"/json", nil)
+		inspect, _ := http.NewRequestWithContext(ctx, "GET", "http://docker/containers/"+url.PathEscape(id)+"/json", nil)
 		ir, e := o.transport.RoundTrip(inspect)
 		if e == nil {
 			defer ir.Body.Close()
@@ -151,6 +194,40 @@ func startObserver(dir string, endpoint engine.Endpoint) (*observer, string, err
 		o.done.Add(1)
 		o.mu.Unlock()
 		defer o.done.Done()
+		if o.session != nil && r.Method == "POST" && (strings.HasSuffix(r.URL.Path, "/containers/create") || strings.HasSuffix(r.URL.Path, "/volumes/create")) {
+			if err := o.session.sameEngine(r.Context()); err != nil {
+				o.addAcquisitionError(fmt.Errorf("create engine identity: %w", err))
+				http.Error(w, "Docker engine identity unavailable or changed", http.StatusBadGateway)
+				return
+			}
+		}
+		if o.session != nil && r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/volumes/create") {
+			b, err := io.ReadAll(r.Body)
+			var v struct {
+				Name   string            `json:"Name"`
+				Labels map[string]string `json:"Labels"`
+			}
+			if err != nil || json.Unmarshal(b, &v) != nil || v.Name == "" || v.Labels["io.idapps.installation"] != o.session.Installation || v.Labels["io.idapps.app"] == "" {
+				o.addAcquisitionError(fmt.Errorf("unproven volume create request"))
+				http.Error(w, "unproven volume create request", http.StatusConflict)
+				return
+			}
+			check, _ := http.NewRequestWithContext(r.Context(), "GET", "http://docker/volumes/"+url.PathEscape(v.Name), nil)
+			response, err := o.transport.RoundTrip(check)
+			if err != nil {
+				o.addAcquisitionError(fmt.Errorf("volume preflight: %w", err))
+				http.Error(w, "volume preflight failed", http.StatusBadGateway)
+				return
+			}
+			response.Body.Close()
+			if response.StatusCode != http.StatusNotFound {
+				o.addAcquisitionError(fmt.Errorf("volume collision or preflight failure: %s", v.Name))
+				http.Error(w, "volume unavailable", http.StatusConflict)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(b))
+			r = r.WithContext(context.WithValue(r.Context(), volumeKey{}, volumeEvidence{name: v.Name, app: v.Labels["io.idapps.app"], absent: true}))
+		}
 		if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/containers/create") {
 			o.mu.Lock()
 			index := len(o.observations)
@@ -158,7 +235,8 @@ func startObserver(dir string, endpoint engine.Endpoint) (*observer, string, err
 			o.mu.Unlock()
 			b, e := io.ReadAll(r.Body)
 			var v struct {
-				Image string `json:"Image"`
+				Image  string            `json:"Image"`
+				Labels map[string]string `json:"Labels"`
 			}
 			_ = json.Unmarshal(b, &v)
 			o.mu.Lock()
@@ -173,6 +251,9 @@ func startObserver(dir string, endpoint engine.Endpoint) (*observer, string, err
 			}
 			r.Body = io.NopCloser(bytes.NewReader(b))
 			ctx := context.WithValue(r.Context(), imageKey{}, v.Image)
+			if o.session != nil {
+				ctx = context.WithValue(ctx, containerKey{}, containerEvidence{anonymous: r.URL.Query().Get("name") == "", owner: v.Labels["io.idapps.installation"], app: v.Labels["io.idapps.app"]})
+			}
 			r = r.WithContext(context.WithValue(ctx, observationKey{}, index))
 		}
 		proxy.ServeHTTP(w, r)
@@ -189,6 +270,30 @@ func startObserver(dir string, endpoint engine.Endpoint) (*observer, string, err
 	}}
 	go o.server.Serve(l)
 	return o, "unix://" + socket, nil
+}
+
+type volumeKey struct{}
+type containerKey struct{}
+type volumeEvidence struct {
+	name, app string
+	absent    bool
+}
+type containerEvidence struct {
+	anonymous  bool
+	owner, app string
+}
+
+func (o *observer) addAcquisitionError(err error) {
+	if err != nil {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		o.acquisitionErr = errors.Join(o.acquisitionErr, err)
+	}
+}
+func (o *observer) acquisitionError() error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.acquisitionErr
 }
 
 type imageKey struct{}
@@ -214,4 +319,70 @@ func (o *observer) close() []Observation {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return append([]Observation(nil), o.observations...)
+}
+
+// responseCapture keeps exact response bytes for transparent forwarding and the
+// transport error independently of JSON decoder buffering.
+type responseCapture struct {
+	source  io.Reader
+	body    bytes.Buffer
+	readErr error
+}
+
+func (r *responseCapture) Read(p []byte) (int, error) {
+	n, err := r.source.Read(p)
+	r.body.Write(p[:n])
+	if err != nil && err != io.EOF && r.readErr == nil {
+		r.readErr = err
+	}
+	return n, err
+}
+
+// A named volume is attributable only once all identity and label fields have
+// been completely decoded. Optional trailing fields need not be complete.
+func observeVolumeResponse(r io.Reader, register func(string, string, map[string]string)) error {
+	d := json.NewDecoder(io.LimitReader(r, 1<<20))
+	token, err := d.Token()
+	if err != nil || token != json.Delim('{') {
+		return fmt.Errorf("invalid volume response")
+	}
+	var name, created string
+	var labels map[string]string
+	seen := map[string]bool{}
+	registered := false
+	for d.More() {
+		key, err := d.Token()
+		if err != nil {
+			return err
+		}
+		k, ok := key.(string)
+		if !ok {
+			return fmt.Errorf("invalid volume field")
+		}
+		var value json.RawMessage
+		if err = d.Decode(&value); err != nil {
+			return err
+		}
+		if (k == "Name" || k == "CreatedAt" || k == "Labels") && seen[k] {
+			return fmt.Errorf("duplicate volume field")
+		}
+		seen[k] = true
+		switch k {
+		case "Name":
+			err = json.Unmarshal(value, &name)
+		case "CreatedAt":
+			err = json.Unmarshal(value, &created)
+		case "Labels":
+			err = json.Unmarshal(value, &labels)
+		}
+		if err != nil {
+			return err
+		}
+		if !registered && name != "" && created != "" && labels != nil {
+			register(name, created, labels)
+			registered = true
+		}
+	}
+	_, err = d.Token()
+	return err
 }

@@ -1,0 +1,187 @@
+---
+title: 'Provide safe generic fixture and resource lifecycle helpers'
+type: 'feature'
+created: '2026-11-13'
+status: 'done'
+baseline_revision: 'd7d82032956415f1323049fc331c71410fe6df6d'
+review_loop_iteration: 0
+followup_review_recommended: true
+context: []
+warnings: [oversized]
+deferred: []
+---
+
+<intent-contract>
+
+## Intent
+
+**Problem:** App suites need independently provisioned dependencies and safe cleanup of both fixtures and launcher-created Docker resources, including partial failures. Existing invocation observes created containers but does not own or clean resources.
+
+**Approach:** Extend test-only support with generic pinned fixture operations and a lifecycle bound to the already selected local engine and isolated installation. Retain acquisition and diagnostic evidence, refuse collisions, and clean only proven owned resources under a fresh bounded context.
+
+## Boundaries & Constraints
+
+**Always:** Preserve the v1 plan/result contract and existing candidate, activation, Isolation, Invoke and Observation APIs compatibly. Select the physical endpoint before configuration isolation and use it for fixtures and cleanup, with the launcher proxy forwarding to the same engine. Verify nonempty stable Docker engine identity at acquisition and before destructive cleanup. Keep unchanged descriptor identities and settings, and require observable readiness with deadlines and endpoints reachable by host-networked commands. Register exact acquired resources as soon as evidence exists, gather bounded diagnostics before removal, and propagate setup and cleanup failures distinctly, including cancellation and partial setup. Protect known secrets in textual evidence while retaining exact technical identities. Default tests are offline; explicit e2e prerequisites fail when unavailable.
+
+**Never:** Adopt foreign resources, treat a matching name or prefix as ownership, globally prune, delete unproven resources, rewrite descriptors, manage contributor hosts/VMs, introduce import-time Docker activity, or add app-specific fixture logic or choose upstream fixture pins centrally. Do not alter production launcher behavior or add test dependencies to it.
+
+## I/O & Edge-Case Matrix
+
+| Scenario | Input / State | Expected Output / Behavior | Error Handling |
+|----------|--------------|---------------------------|----------------|
+| Fixture lifecycle | Suite supplies pinned image or pinned build inputs, seed and readiness behavior | Acquire/build, start, seed, probe within deadlines; return reachable endpoint, resolved image identity and logs | Pull, build, seed and readiness failures are distinct and trigger teardown |
+| Service lifecycle | Fresh isolated installation, unchanged fixed names/ports and volume mounts | Track exact created container IDs and proven newly acquired volumes even if launch fails partway | Existing container, volume or unavailable fixed port fails without adopting or modifying foreign resources |
+| Create race | Volume absent on inspection but concurrent foreign volume wins before create | Examine returned/inspected ownership and acquisition evidence; never record or delete foreign volume | Fail collision, retain other acquired resources for cleanup |
+| Command cancellation | Anonymous command container is created, launcher times out or create response is partial | Retain trustworthy observed IDs and diagnostics; attempt cleanup using a fresh deadline | Preserve original failure and report cleanup failures; no guessed IDs |
+| Engine or resource replacement | Endpoint now answers with another engine ID, or an acquired name resolves to a different/unowned resource | Refuse destructive operation; preserve foreign replacement | Report cleanup failure, continue safe independent cleanup where possible |
+| Already removed | An owned container auto-removes or an acquired resource is absent | Treat confirmed absence as complete; avoid deleting a replacement | Unexpected inspection/removal errors fail cleanup |
+| Prerequisite unavailable | Explicit execution cannot access selected local Docker endpoint, stable identity or required fixture inputs | Return actionable failure, never skip or claim success | No host provisioning; cleanup anything already acquired |
+
+</intent-contract>
+
+## Code Map
+
+- `internal/e2e/invoke.go` — `NewIsolation` calls `engine.SelectEndpoint` before temporary paths; `Checkout.Invoke` clears Docker context and uses a private proxy, validates state paths and returns partial process/observations. Compose with this rather than bypassing it.
+- `internal/e2e/observe.go` — proxy captures each create attempt, trustworthy returned container ID and inspected image before start, including partial failures; observation alone is deliberately not ownership. Preserve proxy streaming and existing API behavior.
+- `internal/e2e/contract.go` — v1 `Fixture`, `Image`, `Diagnostic`, `Outcome`, `AppResult` and cleanup fields are downstream evidence boundaries; story 6 composes final results.
+- `internal/e2e/activation.go`, `candidate.go` — existing exact checkout capture/activation and isolated generation; reuse without changing production descriptor semantics.
+- `internal/engine/service.go` — service start checks fixed names and labels `io.idapps.installation` and `io.idapps.app`, inspects volumes before `VolumeCreate`, and checks returned labels. Create can return an already existing volume; start can fail after a record/volume/create. `clean` operates on service records, so do not assume a successful command proves acquisition.
+- `internal/update/resources.go` — `Identity` creates a random installation identity in isolated state; `ServiceRecord` includes engine ID, definition and potentially empty container ID. Records alone do not prove a named volume was acquired.
+- `internal/engine/command.go` — anonymous command create and auto-remove can race cancellation; exact observed IDs are needed when normal launcher cleanup fails.
+- `internal/engine/endpoint.go` — selection resolves local Unix socket/context and rejects remote endpoints; Linux is the initial e2e runtime. `internal/engine/service_test.go` and `internal/e2e/observe_unix_test.go` show offline fake transport and observation patterns.
+- `_bmad-output/specs/spec-catalogue-e2e/test-contract.md` and architecture AD-5 — authoritative fixture, isolation and teardown requirements; later suites own their pins and seed inputs.
+
+## Tasks & Acceptance
+
+**Execution:**
+1. `internal/e2e/lifecycle.go` and `internal/e2e/lifecycle_test.go` — add an explicit session with selected `Isolation.Endpoint`, nonempty engine ID, fresh isolated installation identity and synchronized acquisition ledger. Establish a compatible acquisition sink for this session; register trusted response evidence immediately, including partial response evidence, before later inspection or invocation returns. Distinguish anonymous command ownership (trustworthy create response through this invocation's private proxy on this engine) from service ownership (fresh installation and app labels plus acquisition proof). Check fixed names/ports and refuse collisions. No production hooks.
+2. `internal/e2e/observe.go`, `internal/e2e/invoke.go` and their existing adjacent tests `internal/e2e/observe_unix_test.go`, `internal/e2e/invoke_unix_test.go` — add a compatible session-aware invocation wrapper and proxy sink while retaining existing public APIs. Forward container and named-volume create response evidence to the ledger before further inspect or response handling can fail; preserve unchanged proxy traffic and observations. Fence in-flight acquisition when closing the session before diagnostics or removal. Test a volume create succeeding followed by container create failure: no successful container observation exists, yet the proven owned volume is tracked and cleaned. Test foreign concurrent volume winners, truncated responses, cancellation and exact anonymous container IDs.
+3. `internal/e2e/fixture.go` and `internal/e2e/fixture_test.go` — implement explicit generic Docker API fixture image pull/build, container acquisition, seeding, readiness, endpoint discovery and logs. Validate the pin/input manifest below before Docker acquisition. Use bounded cooperative-context callbacks for seeding and observable readiness, reachable dynamic host endpoints, and ledger registration at acquisition. Keep suite-specific inputs and behavior outside shared support. Test successful seed/readiness and reachable port, invalid pins, and distinct pull/build/seed/readiness failures offline.
+4. `internal/e2e/cleanup.go` and `internal/e2e/cleanup_test.go` — after fencing acquisition, collect bounded diagnostics under a fresh context, then remove tracked resources under a separate fresh bounded context. Recheck engine identity and exact resource ownership immediately before each deletion, treat confirmed absence as complete, continue independent safe cleanup on failure, and return cleanup errors alongside original errors. Register and clean owned local helper files and sockets. Do not remove shared image caches. Test cancellation, partial setup, diagnostic ordering, deadlines, replacement/engine changes and preservation of unrelated resources.
+5. `internal/e2e/lifecycle_test.go`, `internal/e2e/fixture_test.go`, `internal/e2e/cleanup_test.go` and existing invocation/observation tests — cover every matrix row with fake API and actual captured launcher where needed; use adjacent Ginkgo/Gomega behavioral tests. Prove fixed-port conflict refusal and no side effects in ordinary tests.
+
+**Acceptance Criteria:**
+- Given any selected suite, when it provisions its own generic fixture and invokes the candidate, then fixture, launcher and teardown target the same physical engine and the unchanged candidate descriptor is used.
+- Given failure or cancellation at any acquisition stage, when teardown runs, then diagnostic and cleanup outcomes remain available to the existing result contract and cleanup failure cannot be reported as success.
+- Given ordinary `go test ./...`, when the package is loaded and tested, then no live Docker or external network is required (local fake API transports are allowed) and no fixture starts implicitly.
+
+## Spec Change Log
+
+- 2026-11-13 readiness repair: specified the session acquisition sink and teardown fence, concrete ordered files, volume-before-container-failure regression, and reproducible fixture input validation and evidence. This prevents partial service setup leaks, accidental foreign-volume adoption and unpinned fixture inputs. KEEP the existing v1 contract, transparent proxy, fresh-context cleanup and independent suite ownership.
+
+## Review Triage Log
+
+### 2026-11-13 — Review pass
+- verdicts: 21 findings — high 0, medium 16, low 0, false 5, maybe-false 0
+- findings:
+  - `[medium]` `[patch]` V1 — Fixture creation transport ignores image and binding payload — Pre-verified regression gap: canned create/inspect responses let mutable image or public binding changes pass; validate the actual payload and derive the returned endpoint. Applied: Create payload assertions and a reachable local listener now exercise immutable image selection and loopback dynamic bindings.
+  - `[medium]` `[patch]` B1 — Session engine check can exceed invocation timeout — InvokeSession calls sameEngine on its unbounded parent before constructing the deadline; use a single deadline across check, preflight and execution. Applied: One outer deadline now bounds engine verification, preflight and process execution; the stalled-info regression passes.
+  - `[medium]` `[patch]` B2 — Fixture anonymous volumes survive container removal — removeContainer sends force=1 without Docker v=1; verified fixture containers may create image-declared anonymous volumes. Request anonymous-volume removal while preserving named-volume checks. Applied: Verified container removal now requests force=1&v=1, asserted by the fake API.
+  - `[medium]` `[patch]` B3 — COPY external image bypasses input pins — validateDockerfile checks FROM and remote ADD but accepts COPY --from=mutable-reference; reject unsupported external image-source forms before acquisition. Applied: The conservative validator now rejects COPY/ADD --from and unsupported build triggers/mounts before any Docker request.
+  - `[medium]` `[patch]` B4 — Build identity is resolved through a shared mutable tag — StartFixture tags by context hash then inspects that mutable tag; concurrent builds can change the resolved artifact and overwrite a preexisting reference. Consume the build's immutable aux.ID without tagging. Applied: Builds assign no tag, require immutable aux.ID, and inspect/create via that ID; missing-ID and successful-build cases pass.
+  - `[medium]` `[patch]` B5 — Engine replacement between preparation and acquisition — A single identity check precedes the entire fixture workflow; a replacement after pull can receive create before cleanup refuses it. Recheck at acquisition boundaries and proxy forwarding. Applied: Fixtures recheck before container create; session proxies recheck before both create types. Replacement cases prove zero forwarded creates.
+  - `[false]` `[reject]` B6 — Generic exec/file-transfer APIs are required — The intent requires generic seed/readiness support, supplied through suite callbacks; test-contract.md permits protocol clients. No prescribed container-exec or file-transfer public API is required, and suite callbacks can use their selected endpoint for additional Docker operations.
+  - `[medium]` `[patch]` B7 — Fixture log failures are silently discarded — Deferred log collection ignores request and decoding failures, so setup may return nil error without logs. Preserve redacted diagnostics and join the log failure with any setup error. Applied: Deferred log errors now append diagnostics and join existing setup failures.
+  - `[medium]` `[patch]` B8 — Fixture errors lose cancellation identity — The fail closure replaces every error with errors.New(clean(...)); FixtureError.Unwrap then exposes only this replacement. Preserve the cause behind redacted Error text. Applied: A private redacted wrapper preserves the original cause; cancellation and deadline errors.Is cases pass without secret text.
+  - `[medium]` `[patch]` B9 — Cleanup diagnostics omit their container source — Every collected entry has the same message and unlabelled details; multiple fixture/launcher logs become indistinguishable. Include the exact ID in the diagnostic message. Applied: Cleanup log messages now include the exact container ID.
+  - `[medium]` `[patch]` B10 — Seed inputs can be accepted without applying them — SeedInputs/SeedChecksums are verified even when Seed is nil; require the supplied seeding behavior when inputs are supplied. Applied: Seed inputs require a seed callback and are rejected before engine requests otherwise.
+  - `[medium]` `[patch]` E1 — Stalled identity request bypasses timeout — Same demonstrated root cause as B1: bound engine verification, preflight and process execution together. Applied: One outer deadline now bounds engine verification, preflight and process execution; the stalled-info regression passes.
+  - `[medium]` `[patch]` E2 — Mutable external COPY source is accepted — Same demonstrated root cause as B3: the conservative Dockerfile validator must reject unsupported image-source directives before mutation. Applied: The conservative validator now rejects COPY/ADD --from and unsupported build triggers/mounts before any Docker request.
+  - `[medium]` `[patch]` E3 — Image-declared anonymous volumes leak — Same demonstrated root cause as B2: use Docker's anonymous-volume removal option on the verified exact container. Applied: Verified container removal now requests force=1&v=1, asserted by the fake API.
+  - `[false]` `[reject]` I1 — StartFixture must enforce teardown automatically — The reusable helper reading is implemented through an acquired-resource ledger plus explicit Cleanup; the intent does not require StartFixture itself to close a session containing other scenario resources. Tests compose teardown on partial failure and cancellation; scenario/result orchestration is a later story.
+  - `[medium]` `[patch]` I2 — Cancellation remains only textual fixture evidence — Caller joining of separate setup/cleanup errors is supported and is intentionally explicit, but the fixture cause really is erased; shared fix with B8 preserves cancellation/deadline identity. Applied: A private redacted wrapper preserves the original cause; cancellation and deadline errors.Is cases pass without secret text.
+  - `[medium]` `[patch]` I3 — Fixture reachability tests only compare a canned endpoint — Shared verification root cause with V1: validate actual Docker create request and exercise the resulting local observable endpoint in seed/readiness callbacks. Readiness remains suite-provided, as required. Applied: Create payload assertions and a reachable local listener now exercise immutable image selection and loopback dynamic bindings.
+  - `[false]` `[reject]` I4 — Full successful service launcher path is not demonstrated — This is a descriptive coverage limit, not a demonstrated contract violation: fake proxy tests cover service volume acquisition before container failure and guarded teardown; preflight covers fixed names/ports; captured launcher integration exercises session plumbing. No real-engine acceptance result is claimed.
+  - `[medium]` `[patch]` I5 — Interrupted session acquisition and teardown lack composed coverage — Existing captured cancellation uses Invoke, while session cleanup is tested separately; extend the captured-launcher case to InvokeSession followed by guarded Cleanup to prevent integration regressions. Applied: The captured-launcher cancellation case now uses InvokeSession, retains its exact created ID, releases inspection, and verifies fresh-context cleanup targets that ID.
+  - `[false]` `[reject]` I6 — Real-engine execution is missing from offline verification — The intent explicitly requires default tests offline. Explicit NewSession checks fail unavailable prerequisites; live Docker/app acceptance is recorded as an outstanding verification boundary in downstream stories, not falsely claimed by fake tests.
+  - `[false]` `[reject]` I7 — Compatibility and scope observation — Positive alignment finding: existing APIs remain available and only internal/e2e source changes; no production or descriptor defect was reported.
+
+## Design Notes
+
+Fixture inputs are suite-owned. Accept a fully qualified image reference pinned by an immutable `sha256` digest (optionally with a tag); reject tag-only references including `latest`. For builds, require a deterministic content manifest with SHA-256 checksums for the Dockerfile, every static context file, and each downloaded build or seed input; require digest-pinned base images and verify downloaded bytes against supplied checksums. Reject missing, malformed or mismatched pins and checksums before any Docker acquisition, rather than fetching an unverified input during a Docker build. Hash the exact validated context passed to the builder; refuse missing, extra or changed inputs. Dynamic generated seed data may be supplied at execution time when its exact bytes are hashed and safe identity metadata is retained; do not record secrets or seed contents. Fixture `Image` records declared and resolved image identities; `Fixture` records name and bounded redacted logs; safe manifest/checksum metadata belongs in existing `Diagnostic.Details`. Use existing diagnostic kinds: `pull`, `fixture_build`, `readiness`, `cleanup`, and `execution` with explicit seed-stage message/details for seed errors. No new v1 JSON kinds or fields. Pull/build image cache entries are shared: do not assume exclusive ownership or delete unproven images.
+
+A volume name is not a Docker-generated immutable ID, and a successful named-volume Create may return a volume that already existed. A preflight absence check alone has a race. Combine fresh isolated installation identity and the launcher's exact ownership labels with evidence from the actual acquisition response/inspection; reject mismatches, including a concurrent foreign winner, and recheck immediately before deletion. Only delete tracked names with proven ownership; never infer ownership merely from descriptor names or saved service records. Containers use exact create IDs; observe IDs from the launcher even when later image inspection or invocation fails. Treat missing or ambiguous acquisition evidence conservatively and report the resulting failure rather than guessing. An engine identity change forbids destructive operations on the replacement engine. Cleanup and diagnostic calls must be independently bounded even when the scenario context was cancelled. Fence and drain in-flight acquisitions before either phase so no late response escapes the ledger; if the fence cannot complete within its bound, report failure and do not guess ownership.
+
+## Verification
+
+**Commands:**
+- `go test -count=1 ./internal/e2e` — offline lifecycle and fixture behaviors pass.
+- `go test ./...` — default suite passes offline.
+- `go test -race -count=1 ./internal/e2e` — concurrent observation and tracking pass.
+- `go run ./tools/catalogue-compat` — catalogue remains valid.
+- `git diff --check` — no whitespace errors.
+
+## Auto Run Result
+
+Status: done
+Checkpoint: Stop at story 3's accepted `done_checkpoint: true` before dispatching story 4.
+
+Branch: `feat/catalogue-e2e`
+Implementation baseline: `d7d82032956415f1323049fc331c71410fe6df6d`
+
+Implemented an explicit session that binds fixture acquisition, candidate invocation
+and guarded teardown to one selected local engine and fresh isolated installation.
+The synchronized ledger retains exact container IDs and proven volume ownership
+before subsequent response processing can fail. Teardown fences acquisitions,
+captures bounded redacted diagnostics, then uses an independent fresh deadline for
+owned resource removal, preserving errors and refusing replacements.
+
+Changed files:
+- [lifecycle.go](../../../../internal/e2e/lifecycle.go) and [lifecycle_test.go](../../../../internal/e2e/lifecycle_test.go) — engine/installation binding, acquisition ledger, fence and owned helper identity.
+- [cleanup.go](../../../../internal/e2e/cleanup.go) and [cleanup_test.go](../../../../internal/e2e/cleanup_test.go) — diagnostic ordering, fresh contexts, ownership rechecks, anonymous-volume removal and independent failure handling.
+- [fixture.go](../../../../internal/e2e/fixture.go) and [fixture_test.go](../../../../internal/e2e/fixture_test.go) — pinned pull/build inputs, immutable build IDs, seed/readiness callbacks, loopback endpoints, bounded framed logs and redacted errors with preserved causes.
+- [invoke.go](../../../../internal/e2e/invoke.go) and [invoke_unix_test.go](../../../../internal/e2e/invoke_unix_test.go) — compatible session invocation, shared deadline and captured-launcher cancellation/cleanup.
+- [observe.go](../../../../internal/e2e/observe.go) and [observe_unix_test.go](../../../../internal/e2e/observe_unix_test.go) — immediate partial-response acquisition evidence, volume proof and engine checks before forwarding creates.
+- [session_preflight.go](../../../../internal/e2e/session_preflight.go) and [session_preflight_test.go](../../../../internal/e2e/session_preflight_test.go) — fixed container/volume collision checks and TCP/UDP availability without engine mutation.
+- This story artifact — approved contract, verification evidence and individual review dispositions.
+
+Implementation and fixes used `gpt-6.1-terra` at medium effort. All four review
+layers used `gpt-6.1-sol` at medium effort; the orchestrator stayed unchanged.
+Three review slots ran initially; the fourth launched as soon as a slot opened,
+before any result was triaged. The reviewer diff excluded this narrative; the
+edge reviewer alone received its claims path.
+
+Review: 21 observations were individually triaged before grouping: 16 medium
+findings produced 11 patch groups, and five observations were rejected with their
+individual reasons recorded above. No high/low/maybe-false findings and no deferred
+items remain. Rejections concern an unrequired exec/file-transfer public API,
+automatic session closure, a full service-launcher demonstration, real-engine
+execution in offline tests, and the positive compatibility observation. Explicit
+caller composition is preserved; later scenario/result integration is not claimed
+as implemented by these generic helpers.
+
+Follow-up review recommendation: **true**. Patched entry counts are high 0,
+medium 11, low 0. Specific remaining review risk: the changes to immutable build
+response handling, acquisition engine checks and composed cancellation teardown
+have passing targeted/full tests but have not received an independent review of
+their patched forms. Re-dispatch this done spec for a follow-up review before
+continuing if approved at the completion checkpoint.
+
+Final verification:
+- `go test -count=1 ./internal/e2e` with a Ginkgo JSON report — **190 passed, zero skips**.
+- `go test ./...` — passed, using only offline/local fake engines.
+- `go test -race -count=1 ./internal/e2e` — passed.
+- `go run ./tools/catalogue-compat` — catalogue descriptors and cross-app resources valid.
+- `git diff --check` — passed.
+- Root inspected the complete staged implementation diff and all subsequent patches.
+
+Matrix audit against the final Ginkgo report (every listed case ran and passed):
+
+| Intent matrix row | Passing behavior evidence |
+| --- | --- |
+| Fixture lifecycle | `fixture execution` success with a reachable loopback listener; distinct pull/build/seed/readiness stages; seed-failure cleanup; immutable build response and deferred log failures. |
+| Service lifecycle | `session service preflight` foreign container/volume refusal and occupied TCP/UDP ports; proxy volume acquisition followed by container failure; captured launcher session integration. |
+| Create race | `records a volume before a later container failure and rejects a foreign winner` verifies only proven owned volume removal. |
+| Command cancellation | `retains and cleans the exact session container when inspection is cancelled`; proxy/parser cases retain IDs from incomplete JSON and prove fresh-context teardown. |
+| Engine/resource replacement | Cleanup refuses engine changes and replacement volumes while continuing safe independent removal; fixture/proxy acquisition checks refuse a replacement engine. |
+| Already removed | `treats resources already absent as cleaned without deleting them`; inspection/removal API failures remain errors and allow independent cleanup. |
+| Prerequisite unavailable | Missing stable engine identity fails without state acquisition; mutable images, unpinned build bases/external sources and invalid inputs fail before Docker mutation. |
+
+Residual verification boundaries: no real Docker daemon or upstream fixture images
+were used. Actual app/host-network acceptance and disposable CI evidence belong to
+the explicit e2e stories. Seed/readiness callbacks must cooperate with their context
+deadlines. Port availability can change after a probe releases its socket; Docker
+must then reject the bind. Docker provides no atomic ownership-conditional named
+volume deletion: labels and creation identity are rechecked before deletion, but
+an external replacement inside that final API race cannot be excluded atomically.
+Shared image cache entries are retained.
