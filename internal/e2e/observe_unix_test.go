@@ -6,12 +6,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/BabisK/idapps/internal/engine"
@@ -270,3 +272,188 @@ var _ = Describe("failed Docker create transport", func() {
 		}
 	}, Entry("unreachable socket", "refused"), Entry("EOF before response", "eof"), Entry("truncated body with complete JSON", "truncated"))
 })
+
+var _ = Describe("session acquisition through the private proxy", func() {
+	It("refuses creates when the selected engine identity changes", func() {
+		dir := GinkgoT().TempDir()
+		socket := filepath.Join(dir, "engine.sock")
+		l, err := net.Listen("unix", socket)
+		Expect(err).NotTo(HaveOccurred())
+		var mutations atomic.Int32
+		server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { mutations.Add(1); w.WriteHeader(http.StatusCreated) })}
+		go server.Serve(l)
+		defer server.Close()
+		s := &Session{Installation: "install", EngineID: "original", client: &http.Client{Transport: observerInfoTransport{}}, containers: map[string]containerOwnership{}, volumes: map[string]volumeOwnership{}}
+		pdir := filepath.Join(dir, "proxy")
+		Expect(os.Mkdir(pdir, 0700)).To(Succeed())
+		o, host, err := startObserverWithSession(pdir, engine.Endpoint{Host: "unix://" + socket}, s)
+		Expect(err).NotTo(HaveOccurred())
+		client := &http.Client{Timeout: time.Second, Transport: &http.Transport{DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+			return net.Dial("unix", strings.TrimPrefix(host, "unix://"))
+		}}}
+		for _, path := range []string{"/containers/create", "/volumes/create"} {
+			resp, err := client.Post("http://docker"+path, "application/json", strings.NewReader(`{}`))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.StatusCode).To(Equal(http.StatusBadGateway))
+			resp.Body.Close()
+		}
+		o.close()
+		Expect(o.acquisitionError()).To(HaveOccurred())
+		Expect(mutations.Load()).To(BeZero())
+	})
+	It("records a volume before a later container failure and rejects a foreign winner", func() {
+		dir := GinkgoT().TempDir()
+		socket := filepath.Join(dir, "engine.sock")
+		l, err := net.Listen("unix", socket)
+		Expect(err).NotTo(HaveOccurred())
+		var foreign, created, deleted atomic.Bool
+		server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path == "/info":
+				io.WriteString(w, `{"ID":"engine"}`)
+			case r.Method == "DELETE" && strings.Contains(r.URL.Path, "/volumes/"):
+				deleted.Store(true)
+				w.WriteHeader(http.StatusNoContent)
+			case r.Method == "GET" && strings.Contains(r.URL.Path, "/volumes/"):
+				if !created.Load() {
+					http.NotFound(w, r)
+					return
+				}
+				io.WriteString(w, `{"Name":"data","Labels":{"io.idapps.installation":"install","io.idapps.app":"app"},"CreatedAt":"2026-01-01T00:00:00Z"}`)
+			case strings.HasSuffix(r.URL.Path, "/volumes/create"):
+				owner := "install"
+				if foreign.Load() {
+					owner = "foreign"
+				}
+				created.Store(true)
+				io.WriteString(w, `{"Name":"data","Labels":{"io.idapps.installation":"`+owner+`","io.idapps.app":"app"},"CreatedAt":"2026-01-01T00:00:00Z"}`)
+			default:
+				http.Error(w, "failed", 500)
+			}
+		})}
+		go server.Serve(l)
+		defer server.Close()
+		for _, isForeign := range []bool{false, true} {
+			foreign.Store(isForeign)
+			created.Store(false)
+			deleted.Store(false)
+			transport := &http.Transport{DialContext: func(_ context.Context, _, _ string) (net.Conn, error) { return net.Dial("unix", socket) }}
+			s := &Session{Installation: "install", EngineID: "engine", client: &http.Client{Transport: transport}, transport: transport, drained: make(chan struct{}), volumes: map[string]volumeOwnership{}, containers: map[string]containerOwnership{}}
+			done, err := s.beginAcquisition()
+			Expect(err).NotTo(HaveOccurred())
+			proxyDir := filepath.Join(dir, fmt.Sprintf("proxy-%t", isForeign))
+			Expect(os.Mkdir(proxyDir, 0700)).To(Succeed())
+			o, host, err := startObserverWithSession(proxyDir, engine.Endpoint{Host: "unix://" + socket}, s)
+			Expect(err).NotTo(HaveOccurred())
+			client := &http.Client{Timeout: time.Second, Transport: &http.Transport{DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+				return net.Dial("unix", strings.TrimPrefix(host, "unix://"))
+			}}}
+			resp, err := client.Post("http://docker/volumes/create", "application/json", strings.NewReader(`{"Name":"data","Labels":{"io.idapps.installation":"install","io.idapps.app":"app"}}`))
+			Expect(err).NotTo(HaveOccurred())
+			resp.Body.Close()
+			resp, err = client.Post("http://docker/containers/create?name=service", "application/json", strings.NewReader(`{"Image":"image","Labels":{"io.idapps.installation":"install","io.idapps.app":"app"}}`))
+			Expect(err).NotTo(HaveOccurred())
+			resp.Body.Close()
+			obs := o.close()
+			done()
+			Expect(obs).To(HaveLen(1))
+			Expect(obs[0].ContainerID).To(BeEmpty())
+			if isForeign {
+				Expect(s.volumes).To(BeEmpty())
+				Expect(o.acquisitionError()).To(HaveOccurred())
+			} else {
+				Expect(s.volumes).To(HaveKey("data"))
+				Expect(o.acquisitionError()).NotTo(HaveOccurred())
+			}
+			_, err = s.Cleanup(CleanupOptions{FenceTimeout: time.Second, DiagnosticTimeout: time.Second, RemovalTimeout: time.Second})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(deleted.Load()).To(Equal(!isForeign))
+		}
+	})
+	It("records a proven volume when an optional trailing field is truncated", func() {
+		dir := GinkgoT().TempDir()
+		socket := filepath.Join(dir, "engine.sock")
+		l, err := net.Listen("unix", socket)
+		Expect(err).NotTo(HaveOccurred())
+		server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == "GET" {
+				http.NotFound(w, r)
+				return
+			}
+			c, rw, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				return
+			}
+			defer c.Close()
+			rw.WriteString("HTTP/1.1 201 Created\r\nContent-Length: 500\r\n\r\n{\"Name\":\"data\",\"CreatedAt\":\"time\",\"Labels\":{\"io.idapps.installation\":\"install\",\"io.idapps.app\":\"app\"},\"Options\":")
+			rw.Flush()
+		})}
+		go server.Serve(l)
+		defer server.Close()
+		s := &Session{Installation: "install", EngineID: "engine", client: &http.Client{Transport: observerInfoTransport{}}, volumes: map[string]volumeOwnership{}, containers: map[string]containerOwnership{}}
+		done, err := s.beginAcquisition()
+		Expect(err).NotTo(HaveOccurred())
+		pdir := filepath.Join(dir, "proxy")
+		Expect(os.Mkdir(pdir, 0700)).To(Succeed())
+		o, host, err := startObserverWithSession(pdir, engine.Endpoint{Host: "unix://" + socket}, s)
+		Expect(err).NotTo(HaveOccurred())
+		client := &http.Client{Timeout: time.Second, Transport: &http.Transport{DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+			return net.Dial("unix", strings.TrimPrefix(host, "unix://"))
+		}}}
+		resp, _ := client.Post("http://docker/volumes/create", "application/json", strings.NewReader(`{"Name":"data","Labels":{"io.idapps.installation":"install","io.idapps.app":"app"}}`))
+		if resp != nil {
+			resp.Body.Close()
+		}
+		o.close()
+		done()
+		Expect(s.volumes).To(HaveKey("data"))
+		Expect(s.volumes["data"].createdAt).To(Equal("time"))
+		Expect(o.acquisitionError()).NotTo(HaveOccurred())
+	})
+	It("records an exact anonymous ID when later JSON is truncated", func() {
+		dir := GinkgoT().TempDir()
+		socket := filepath.Join(dir, "engine.sock")
+		l, err := net.Listen("unix", socket)
+		Expect(err).NotTo(HaveOccurred())
+		defer l.Close()
+		go func() {
+			c, e := l.Accept()
+			if e != nil {
+				return
+			}
+			defer c.Close()
+			req, e := http.ReadRequest(bufio.NewReader(c))
+			if e != nil {
+				return
+			}
+			io.Copy(io.Discard, req.Body)
+			req.Body.Close()
+			io.WriteString(c, "HTTP/1.1 201 Created\r\nContent-Length: 100\r\n\r\n{\"Id\":\"exact-id\",\"Warnings\":")
+		}()
+		s := &Session{Installation: "install", EngineID: "engine", client: &http.Client{Transport: observerInfoTransport{}}, volumes: map[string]volumeOwnership{}, containers: map[string]containerOwnership{}}
+		done, err := s.beginAcquisition()
+		Expect(err).NotTo(HaveOccurred())
+		pdir := filepath.Join(dir, "proxy")
+		Expect(os.Mkdir(pdir, 0700)).To(Succeed())
+		o, host, err := startObserverWithSession(pdir, engine.Endpoint{Host: "unix://" + socket}, s)
+		Expect(err).NotTo(HaveOccurred())
+		client := &http.Client{Timeout: time.Second, Transport: &http.Transport{DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+			return net.Dial("unix", strings.TrimPrefix(host, "unix://"))
+		}}}
+		resp, _ := client.Post("http://docker/containers/create", "application/json", strings.NewReader(`{"Image":"image"}`))
+		if resp != nil {
+			resp.Body.Close()
+		}
+		obs := o.close()
+		done()
+		Expect(obs[0].ContainerID).To(Equal("exact-id"))
+		Expect(s.containers).To(HaveKey("exact-id"))
+		Expect(s.containers["exact-id"].anonymous).To(BeTrue())
+	})
+})
+
+type observerInfoTransport struct{}
+
+func (observerInfoTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"ID":"engine"}`)), Header: make(http.Header)}, nil
+}

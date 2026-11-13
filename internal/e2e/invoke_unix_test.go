@@ -73,8 +73,10 @@ var _ = Describe("captured launcher", Ordered, ContinueOnFailure, func() {
 	var ctx context.Context
 	var creates chan map[string]any
 	var stdinBytes chan string
-	var blockInspect atomic.Bool
+	var blockInspect, foreignService atomic.Bool
+	var removedContainer atomic.Bool
 	var inspectStarted, releaseInspect chan struct{}
+	var releaseInspectOnce sync.Once
 	BeforeAll(func() {
 		original, err := filepath.Abs("../..")
 		Expect(err).NotTo(HaveOccurred())
@@ -173,14 +175,14 @@ var _ = Describe("captured launcher", Ordered, ContinueOnFailure, func() {
 
 		inspectStarted = make(chan struct{})
 		releaseInspect = make(chan struct{})
-		DeferCleanup(func() { close(releaseInspect) })
+		DeferCleanup(func() { releaseInspectOnce.Do(func() { close(releaseInspect) }) })
 		server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case r.URL.Path == "/_ping":
 				w.Header().Set("API-Version", "1.47")
 				w.Header().Set("OSType", "linux")
 			case strings.HasSuffix(r.URL.Path, "/info"):
-				io.WriteString(w, `{"OSType":"linux"}`)
+				io.WriteString(w, `{"ID":"engine-id","OSType":"linux"}`)
 			case strings.Contains(r.URL.Path, "/images/"):
 				io.WriteString(w, `{"Id":"sha256:tag-image"}`)
 			case strings.HasSuffix(r.URL.Path, "/containers/create"):
@@ -188,12 +190,14 @@ var _ = Describe("captured launcher", Ordered, ContinueOnFailure, func() {
 				json.NewDecoder(r.Body).Decode(&body)
 				creates <- body
 				io.WriteString(w, `{"Id":"fake-id1"}`)
+			case strings.HasSuffix(r.URL.Path, "/containers/redis/json") && foreignService.Load():
+				io.WriteString(w, `{"Id":"foreign-id","Config":{"Labels":{}},"State":{"Running":true}}`)
 			case strings.HasSuffix(r.URL.Path, "/containers/fake-id1/json"):
 				if blockInspect.Load() {
 					close(inspectStarted)
 					<-releaseInspect
 				}
-				io.WriteString(w, `{"Image":"sha256:actual-image1"}`)
+				io.WriteString(w, `{"Id":"fake-id1","Image":"sha256:actual-image1"}`)
 			case strings.HasSuffix(r.URL.Path, "/attach"):
 				conn, rw, e := w.(http.Hijacker).Hijack()
 				if e != nil {
@@ -222,6 +226,9 @@ var _ = Describe("captured launcher", Ordered, ContinueOnFailure, func() {
 			case strings.HasSuffix(r.URL.Path, "/start"):
 				w.WriteHeader(http.StatusNoContent)
 			case r.Method == "DELETE":
+				if strings.HasSuffix(r.URL.Path, "/containers/fake-id1") {
+					removedContainer.Store(true)
+				}
 				http.Error(w, "removed", http.StatusNotFound)
 			default:
 				http.Error(w, "unexpected", http.StatusNotFound)
@@ -333,21 +340,65 @@ var _ = Describe("captured launcher", Ordered, ContinueOnFailure, func() {
 		Expect(mounts[0].(map[string]any)["Source"]).To(Equal(filepath.Join(state.Root, "home", ".kube")))
 
 	})
-	It("retains the create identity when inspection is cancelled", func() {
+	It("composes a captured launcher invocation with session ownership and cleanup", func() {
+		isolated, err := NewIsolation()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(isolated.Close)
+		session, err := NewSession(ctx, isolated)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = checkout.Activate(ctx, isolated.Paths, "0.0.0")
+		Expect(err).NotTo(HaveOccurred())
+		sentinel := filepath.Join(isolated.Root, "foreign-sentinel")
+		Expect(os.WriteFile(sentinel, []byte("untouched"), 0600)).To(Succeed())
+		foreignService.Store(true)
+		_, _, err = checkout.InvokeSession(ctx, session, InvocationOptions{State: isolated, Dir: isolated.Root, Args: []string{"redis", "start"}, Timeout: 10 * time.Second})
+		foreignService.Store(false)
+		Expect(err).To(MatchError(ContainSubstring("container collision")))
+		b, err := os.ReadFile(sentinel)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(b)).To(Equal("untouched"))
+		Expect(creates).To(BeEmpty())
+		p, obs, err := checkout.InvokeSession(ctx, session, InvocationOptions{State: isolated, Dir: isolated.Root, Args: []string{"run", "redis-cli"}, Timeout: 10 * time.Second})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(*p.ExitCode).To(Equal(0), p.Stderr)
+		Expect(obs).To(HaveLen(1))
+		Expect(obs[0].ContainerID).To(Equal("fake-id1"))
+		Expect(session.containers).To(HaveKey("fake-id1"))
+		Expect(session.containers["fake-id1"].anonymous).To(BeTrue())
+		<-creates
+		_, err = session.Cleanup(CleanupOptions{FenceTimeout: time.Second, DiagnosticTimeout: time.Second, RemovalTimeout: time.Second})
+		Expect(err).NotTo(HaveOccurred())
+	})
+	It("retains and cleans the exact session container when inspection is cancelled", func() {
+		isolated, err := NewIsolation()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(isolated.Close)
+		session, err := NewSession(ctx, isolated)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = checkout.Activate(ctx, isolated.Paths, "0.0.0")
+		Expect(err).NotTo(HaveOccurred())
 		blockInspect.Store(true)
 		shortCtx, shortCancel := context.WithCancel(ctx)
 		defer shortCancel()
 		go func() { <-inspectStarted; shortCancel() }()
 		started := time.Now()
-		_, obs, err := checkout.Invoke(shortCtx, InvocationOptions{State: state, Dir: work, Args: []string{"run", "redis-cli"}, Timeout: 5 * time.Second})
+		_, obs, err := checkout.InvokeSession(shortCtx, session, InvocationOptions{State: isolated, Dir: isolated.Root, Args: []string{"run", "redis-cli"}, Timeout: 5 * time.Second})
 		Expect(err).To(MatchError(context.Canceled))
 		Expect(time.Since(started)).To(BeNumerically("<", time.Second))
 		Expect(obs).To(HaveLen(1))
 		Expect(obs[0].ContainerID).To(Equal("fake-id1"))
 		Expect(obs[0].Image.Resolved).To(BeNil())
 		Expect(obs[0].Err).To(HaveOccurred())
-
+		Expect(session.containers).To(HaveKey("fake-id1"))
+		<-creates
+		blockInspect.Store(false)
+		removedContainer.Store(false)
+		releaseInspectOnce.Do(func() { close(releaseInspect) })
+		_, err = session.Cleanup(CleanupOptions{FenceTimeout: time.Second, DiagnosticTimeout: time.Second, RemovalTimeout: time.Second})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(removedContainer.Load()).To(BeTrue())
 	})
+
 	It("leaves personal files untouched", func() {
 		after, err := inventory(personal, "")
 		Expect(err).NotTo(HaveOccurred())
@@ -569,3 +620,24 @@ var _ = Describe("bounded subprocess safety", func() {
 		Expect(p.Argv).To(Equal([]string{"idapps", "[REDACTED]"}))
 	})
 })
+
+var _ = Describe("session invocation deadline", func() {
+	It("bounds a stalled engine identity check with the invocation timeout", func() {
+		dir := GinkgoT().TempDir()
+		state := newTestIsolation(dir)
+		transport := stallingInfoTransport{}
+		session := &Session{State: state, EngineID: "engine", client: &http.Client{Transport: transport}, drained: make(chan struct{})}
+		checkout := Checkout{Binary: filepath.Join(dir, "unused"), temporary: dir}
+		started := time.Now()
+		_, _, err := checkout.InvokeSession(context.Background(), session, InvocationOptions{State: state, Dir: dir, Timeout: 100 * time.Millisecond})
+		Expect(err).To(MatchError(ContainSubstring("deadline exceeded")))
+		Expect(time.Since(started)).To(BeNumerically("<", time.Second))
+	})
+})
+
+type stallingInfoTransport struct{}
+
+func (stallingInfoTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	<-r.Context().Done()
+	return nil, r.Context().Err()
+}

@@ -1,0 +1,518 @@
+package e2e
+
+import (
+	"archive/tar"
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"path"
+	"sort"
+	"strconv"
+	"time"
+
+	"fmt"
+	"github.com/docker/go-connections/nat"
+	"strings"
+
+	"github.com/distribution/reference"
+)
+
+// validateFixtureImage requires a fully qualified, immutable image reference.
+// A registry domain is required even for images hosted on Docker Hub.
+func validateFixtureImage(image string) error {
+	name, err := reference.ParseNamed(image)
+	if err != nil {
+		return fmt.Errorf("invalid fixture image reference: %w", err)
+	}
+	first, _, hasSlash := strings.Cut(image, "/")
+	if !hasSlash || !(strings.ContainsAny(first, ".:") || first == "localhost") {
+		return fmt.Errorf("fixture image must specify a registry")
+	}
+	digested, ok := name.(reference.Digested)
+	if !ok || digested.Digest().Algorithm().String() != "sha256" || !hex64.MatchString(digested.Digest().Encoded()) {
+		return fmt.Errorf("fixture image must have a sha256 digest")
+	}
+	return nil
+}
+
+// validateFixtureInputs verifies an exact set of input bytes against lowercase
+// SHA-256 checksums before any acquisition takes place.
+func validateFixtureInputs(inputs map[string][]byte, manifest map[string]string) error {
+	if len(inputs) == 0 || len(inputs) != len(manifest) {
+		return fmt.Errorf("fixture input manifest does not match inputs")
+	}
+	for name, data := range inputs {
+		want, ok := manifest[name]
+		if name == "" || !ok || !hex64.MatchString(want) {
+			return fmt.Errorf("fixture input %q has no valid checksum", name)
+		}
+		if fmt.Sprintf("%x", sha256.Sum256(data)) != want {
+			return fmt.Errorf("fixture input %q checksum mismatch", name)
+		}
+	}
+	return nil
+}
+
+// FixtureSpec contains suite-owned, immutable inputs and cooperative callbacks.
+// BuildInputs, when supplied, is the entire build context including Dockerfile.
+// SeedInputs are validated independently and their contents are never recorded.
+type FixtureSpec struct {
+	Name, Image              string
+	BuildInputs, SeedInputs  map[string][]byte
+	Checksums, SeedChecksums map[string]string
+	Port                     string
+	Env                      []string
+	Command                  []string
+	Timeout                  time.Duration
+	Seed                     func(context.Context, string, map[string][]byte) error
+	Ready                    func(context.Context, string) error
+	Redact                   []string
+}
+
+// FixtureExecution retains partial evidence on every failure.
+type FixtureExecution struct {
+	Fixture     Fixture
+	Endpoint    string
+	Diagnostics []Diagnostic
+}
+
+type FixtureError struct {
+	Stage string
+	Err   error
+}
+
+func (e *FixtureError) Error() string { return e.Stage + ": " + e.Err.Error() }
+func (e *FixtureError) Unwrap() error { return e.Err }
+
+type redactedFixtureError struct {
+	message string
+	cause   error
+}
+
+func (e *redactedFixtureError) Error() string { return e.message }
+func (e *redactedFixtureError) Unwrap() error { return e.cause }
+
+// StartFixture acquires one anonymous container on the session's engine. The
+// caller must always close the session, including after a failed setup.
+func (s *Session) StartFixture(ctx context.Context, spec FixtureSpec) (out FixtureExecution, retErr error) {
+	out.Fixture = Fixture{Name: spec.Name, Images: []Image{}}
+	clean := fixtureRedactor(spec.Redact)
+	fail := func(stage, kind string, err error) (FixtureExecution, error) {
+		safe := &redactedFixtureError{message: clean(err.Error()), cause: err}
+		out.Diagnostics = append(out.Diagnostics, Diagnostic{Kind: kind, Message: stage + ": " + safe.Error()})
+		return out, &FixtureError{Stage: stage, Err: safe}
+	}
+	if spec.Name == "" || spec.Timeout <= 0 || spec.Ready == nil {
+		return fail("validation", DiagnosticExecution, fmt.Errorf("name, positive timeout and readiness callback are required"))
+	}
+	if _, err := nat.NewPort("tcp", spec.Port); err != nil {
+		return fail("validation", DiagnosticExecution, fmt.Errorf("invalid TCP port: %w", err))
+	}
+	building := len(spec.BuildInputs) > 0
+	if building {
+		if spec.Image != "" {
+			return fail("validation", DiagnosticFixtureBuild, fmt.Errorf("choose image or build inputs"))
+		}
+		if err := validateFixtureInputs(spec.BuildInputs, spec.Checksums); err != nil {
+			return fail("validation", DiagnosticFixtureBuild, err)
+		}
+		if err := validateDockerfile(spec.BuildInputs); err != nil {
+			return fail("validation", DiagnosticFixtureBuild, err)
+		}
+	} else if err := validateFixtureImage(spec.Image); err != nil {
+		return fail("validation", DiagnosticPull, err)
+	}
+	if len(spec.SeedInputs) > 0 || len(spec.SeedChecksums) > 0 {
+		if spec.Seed == nil {
+			return fail("validation", DiagnosticExecution, fmt.Errorf("seed callback required for seed inputs"))
+		}
+		if err := validateFixtureInputs(spec.SeedInputs, spec.SeedChecksums); err != nil {
+			return fail("validation", DiagnosticExecution, err)
+		}
+	}
+	if len(spec.SeedChecksums) > 0 {
+		checksums := make([]string, 0, len(spec.SeedChecksums))
+		for _, checksum := range spec.SeedChecksums {
+			checksums = append(checksums, checksum)
+		}
+		sort.Strings(checksums)
+		details := "seed_sha256=" + strings.Join(checksums, ",")
+		out.Diagnostics = append(out.Diagnostics, Diagnostic{Kind: DiagnosticExecution, Message: "validated fixture seed inputs", Details: &details})
+	}
+	ctx, cancel := context.WithTimeout(ctx, spec.Timeout)
+	defer cancel()
+	done, err := s.beginAcquisition()
+	if err != nil {
+		return fail("acquisition", DiagnosticExecution, err)
+	}
+	defer done()
+	if err = s.sameEngine(ctx); err != nil {
+		return fail("acquisition", DiagnosticExecution, err)
+	}
+	imageRef := spec.Image
+	declared := spec.Image
+	if building {
+		archive, hash, err := fixtureArchive(spec.BuildInputs)
+		if err != nil {
+			return fail("build", DiagnosticFixtureBuild, err)
+		}
+		declared = "sha256:" + hash
+		details := "context_sha256=" + hash
+		out.Diagnostics = append(out.Diagnostics, Diagnostic{Kind: DiagnosticFixtureBuild, Message: "validated fixture build inputs", Details: &details})
+		resp, err := s.fixtureRequest(ctx, http.MethodPost, "/build?networkmode=none", bytes.NewReader(archive), "application/x-tar")
+		if err == nil {
+			imageRef, err = fixtureStream(resp)
+			if err == nil && (!strings.HasPrefix(imageRef, "sha256:") || !hex64.MatchString(strings.TrimPrefix(imageRef, "sha256:"))) {
+				err = fmt.Errorf("build response missing immutable image ID")
+			}
+		}
+		if err != nil {
+			return fail("build", DiagnosticFixtureBuild, err)
+		}
+	} else {
+		resp, err := s.fixtureRequest(ctx, http.MethodPost, "/images/create?fromImage="+url.QueryEscape(imageRef), nil, "")
+		if err == nil {
+			_, err = fixtureStream(resp)
+		}
+		if err != nil {
+			return fail("pull", DiagnosticPull, err)
+		}
+	}
+	out.Fixture.Images = append(out.Fixture.Images, Image{Declared: declared})
+	resp, err := s.fixtureRequest(ctx, http.MethodGet, "/images/"+url.PathEscape(imageRef)+"/json", nil, "")
+	if err != nil {
+		return fail("image inspection", DiagnosticExecution, err)
+	}
+	var imageInfo struct {
+		ID string `json:"Id"`
+	}
+	err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&imageInfo)
+	resp.Body.Close()
+	if err != nil || imageInfo.ID == "" || (building && imageInfo.ID != imageRef) {
+		return fail("image inspection", DiagnosticExecution, fmt.Errorf("missing resolved image identity"))
+	}
+	out.Fixture.Images[0].Resolved = &imageInfo.ID
+	port := spec.Port + "/tcp"
+	body, _ := json.Marshal(map[string]any{"Image": imageInfo.ID, "Env": spec.Env, "Cmd": spec.Command, "ExposedPorts": map[string]any{port: map[string]any{}}, "HostConfig": map[string]any{"PortBindings": map[string]any{port: []map[string]string{{"HostIp": "127.0.0.1", "HostPort": ""}}}}})
+	if err = s.sameEngine(ctx); err != nil {
+		return fail("create", DiagnosticExecution, err)
+	}
+	resp, err = s.fixtureRequest(ctx, http.MethodPost, "/containers/create", bytes.NewReader(body), "application/json")
+	if err != nil {
+		return fail("create", DiagnosticExecution, err)
+	}
+	createdID, decodeErr := fixtureCreateID(resp.Body, func(id string) error { return s.recordContainer(id, "", true) })
+	resp.Body.Close()
+	if decodeErr != nil {
+		return fail("create", DiagnosticExecution, fmt.Errorf("invalid container create response: %w", decodeErr))
+	}
+	if createdID == "" {
+		return fail("create", DiagnosticExecution, fmt.Errorf("missing container ID"))
+	}
+	defer func() {
+		logCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		resp, err := s.fixtureRequest(logCtx, http.MethodGet, "/containers/"+url.PathEscape(createdID)+"/logs?stdout=1&stderr=1&tail=200", nil, "")
+		if err == nil {
+			var logs string
+			logs, err = fixtureLogs(resp.Body, spec.Redact)
+			resp.Body.Close()
+			if err == nil {
+				out.Fixture.Logs = logs
+			}
+		}
+		if err != nil {
+			_, logErr := fail("fixture logs", DiagnosticExecution, err)
+			retErr = errors.Join(retErr, logErr)
+		}
+	}()
+	resp, err = s.fixtureRequest(ctx, http.MethodPost, "/containers/"+url.PathEscape(createdID)+"/start", nil, "")
+	if err != nil {
+		return fail("start", DiagnosticExecution, err)
+	}
+	resp.Body.Close()
+	resp, err = s.fixtureRequest(ctx, http.MethodGet, "/containers/"+url.PathEscape(createdID)+"/json", nil, "")
+	if err != nil {
+		return fail("endpoint", DiagnosticExecution, err)
+	}
+	var inspect struct {
+		NetworkSettings struct {
+			Ports map[string][]struct {
+				HostIP   string `json:"HostIp"`
+				HostPort string `json:"HostPort"`
+			} `json:"Ports"`
+		} `json:"NetworkSettings"`
+	}
+	err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&inspect)
+	resp.Body.Close()
+	bindings := inspect.NetworkSettings.Ports[port]
+	if err != nil || len(bindings) != 1 || bindings[0].HostIP != "127.0.0.1" {
+		return fail("endpoint", DiagnosticExecution, fmt.Errorf("missing loopback port binding"))
+	}
+	p, err := strconv.Atoi(bindings[0].HostPort)
+	if err != nil || p < 1 || p > 65535 {
+		return fail("endpoint", DiagnosticExecution, fmt.Errorf("invalid host port"))
+	}
+	out.Endpoint = net.JoinHostPort("127.0.0.1", bindings[0].HostPort)
+	if spec.Seed != nil {
+		if err := spec.Seed(ctx, out.Endpoint, spec.SeedInputs); err != nil {
+			return fail("seed", DiagnosticExecution, err)
+		}
+		if err := ctx.Err(); err != nil {
+			return fail("seed", DiagnosticExecution, err)
+		}
+	}
+	if err := spec.Ready(ctx, out.Endpoint); err != nil {
+		return fail("readiness", DiagnosticReadiness, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return fail("readiness", DiagnosticReadiness, err)
+	}
+	return out, nil
+}
+
+func fixtureRedactor(secrets []string) func(string) string {
+	sorted := append([]string(nil), secrets...)
+	sort.Slice(sorted, func(i, j int) bool { return len(sorted[i]) > len(sorted[j]) })
+	pairs := []string{}
+	for _, v := range sorted {
+		if v != "" {
+			pairs = append(pairs, v, "[REDACTED]")
+		}
+	}
+	r := strings.NewReplacer(pairs...)
+	return func(s string) string { return strings.ToValidUTF8(r.Replace(s), "�") }
+}
+func (s *Session) fixtureRequest(ctx context.Context, method, endpoint string, body io.Reader, contentType string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, "http://docker"+endpoint, body)
+	if err != nil {
+		return nil, err
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		resp.Body.Close()
+		return nil, fmt.Errorf("Docker returned HTTP %d", resp.StatusCode)
+	}
+	return resp, nil
+}
+func fixtureStream(resp *http.Response) (string, error) {
+	var imageID string
+	defer resp.Body.Close()
+	limited := &io.LimitedReader{R: resp.Body, N: 16 << 20}
+	dec := json.NewDecoder(limited)
+	for {
+		var msg struct {
+			Aux struct {
+				ID string `json:"ID"`
+			} `json:"aux"`
+			Error       string `json:"error"`
+			ErrorDetail struct {
+				Message string `json:"message"`
+			} `json:"errorDetail"`
+		}
+		err := dec.Decode(&msg)
+		if err == io.EOF {
+			if limited.N == 0 {
+				return "", fmt.Errorf("Docker response exceeds limit")
+			}
+			return imageID, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if msg.Aux.ID != "" {
+			imageID = msg.Aux.ID
+		}
+		if msg.Error != "" {
+			return "", errors.New(msg.Error)
+		}
+		if msg.ErrorDetail.Message != "" {
+			return "", errors.New(msg.ErrorDetail.Message)
+		}
+	}
+}
+func validateDockerfile(inputs map[string][]byte) error {
+	data, ok := inputs["Dockerfile"]
+	if !ok {
+		return fmt.Errorf("Dockerfile missing from context")
+	}
+	for name := range inputs {
+		if name == "." || strings.HasPrefix(name, "/") || path.Clean(name) != name || name == ".." || strings.HasPrefix(name, "../") {
+			return fmt.Errorf("invalid context path %q", name)
+		}
+	}
+	// Reject variable expansion, continuations and remote ADD; this deliberately
+	// supports a conservative Dockerfile subset that can be validated offline.
+	scanner := bufio.NewScanner(bytes.NewReader(data))
+	found := false
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if strings.HasPrefix(strings.ToLower(line), "# syntax=") || strings.HasPrefix(strings.ToLower(line), "#syntax=") {
+			return fmt.Errorf("external Dockerfile frontend is unsupported")
+		}
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if strings.HasSuffix(line, "\\") {
+			return fmt.Errorf("Dockerfile continuations are unsupported")
+		}
+		if strings.EqualFold(fields[0], "FROM") {
+			if len(fields) < 2 || strings.HasPrefix(fields[1], "--") {
+				return fmt.Errorf("invalid base image")
+			}
+			if fields[1] != "scratch" {
+				if err := validateFixtureImage(fields[1]); err != nil {
+					return fmt.Errorf("base image: %w", err)
+				}
+			}
+			found = true
+		}
+		if strings.EqualFold(fields[0], "ONBUILD") || (strings.EqualFold(fields[0], "RUN") && strings.Contains(strings.ToLower(line), "--mount")) {
+			return fmt.Errorf("Dockerfile build triggers and mounts are unsupported")
+		}
+		if (strings.EqualFold(fields[0], "COPY") || strings.EqualFold(fields[0], "ADD")) && strings.Contains(strings.ToLower(line), "--from") {
+			return fmt.Errorf("COPY/ADD --from is unsupported")
+		}
+		if strings.EqualFold(fields[0], "ADD") && (strings.Contains(line, "://") || strings.Contains(line, "git@")) {
+			return fmt.Errorf("remote ADD is unsupported")
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("Dockerfile has no base image")
+	}
+	return nil
+}
+func fixtureArchive(inputs map[string][]byte) ([]byte, string, error) {
+	names := make([]string, 0, len(inputs))
+	for name := range inputs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var b bytes.Buffer
+	tw := tar.NewWriter(&b)
+	for _, name := range names {
+		data := inputs[name]
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0644, Size: int64(len(data))}); err != nil {
+			return nil, "", err
+		}
+		if _, err := tw.Write(data); err != nil {
+			return nil, "", err
+		}
+	}
+	if err := tw.Close(); err != nil {
+		return nil, "", err
+	}
+	sum := sha256.Sum256(b.Bytes())
+	return b.Bytes(), fmt.Sprintf("%x", sum), nil
+}
+
+// Register the ID as soon as its complete JSON value arrives, even if the
+// remainder of the response is truncated or cancellation interrupts decoding.
+func fixtureCreateID(r io.Reader, register func(string) error) (string, error) {
+	d := json.NewDecoder(io.LimitReader(r, 1<<20))
+	token, err := d.Token()
+	if err != nil || token != json.Delim('{') {
+		return "", fmt.Errorf("invalid create response")
+	}
+	id := ""
+	for d.More() {
+		key, err := d.Token()
+		if err != nil {
+			return id, err
+		}
+		var value json.RawMessage
+		if err = d.Decode(&value); err != nil {
+			return id, err
+		}
+		if key == "Id" {
+			if id != "" {
+				return id, fmt.Errorf("duplicate container ID")
+			}
+			if err = json.Unmarshal(value, &id); err != nil || id == "" {
+				return "", fmt.Errorf("invalid container ID")
+			}
+			if err = register(id); err != nil {
+				return id, err
+			}
+		}
+	}
+	_, err = d.Token()
+	return id, err
+}
+
+// fixtureLogs decodes Docker's non-TTY stream before redacting, so a secret
+// split across frames is treated as one string. Plain TTY logs are supported.
+func fixtureLogs(source io.Reader, secrets []string) (string, error) {
+	const logLimit = 64 << 10
+	extra := 0
+	for _, secret := range secrets {
+		if len(secret) > extra {
+			extra = len(secret)
+		}
+	}
+	limit := logLimit + extra
+	// Bound framing overhead as well as retained payload.
+	input := &io.LimitedReader{R: source, N: int64(limit) + 4<<20}
+	reader := bufio.NewReader(input)
+	header, peekErr := reader.Peek(8)
+	framed := peekErr == nil && (header[0] == 1 || header[0] == 2) && header[1] == 0 && header[2] == 0 && header[3] == 0
+	var data []byte
+	if !framed {
+		var err error
+		data, err = io.ReadAll(io.LimitReader(reader, int64(limit)))
+		if err != nil {
+			return "", err
+		}
+	} else {
+		var buffer bytes.Buffer
+		for buffer.Len() < limit {
+			var frame [8]byte
+			_, err := io.ReadFull(reader, frame[:])
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				return "", fmt.Errorf("invalid Docker log frame: %w", err)
+			}
+			if (frame[0] != 1 && frame[0] != 2) || frame[1] != 0 || frame[2] != 0 || frame[3] != 0 {
+				return "", fmt.Errorf("invalid Docker log frame header")
+			}
+			size := int64(binary.BigEndian.Uint32(frame[4:]))
+			remaining := int64(limit - buffer.Len())
+			count := size
+			if count > remaining {
+				count = remaining
+			}
+			if _, err := io.CopyN(&buffer, reader, count); err != nil {
+				return "", fmt.Errorf("truncated Docker log frame: %w", err)
+			}
+			if count < size {
+				break
+			}
+		}
+		data = buffer.Bytes()
+	}
+	logs := fixtureRedactor(secrets)(string(data))
+	if len(logs) > logLimit {
+		logs = strings.ToValidUTF8(logs[:logLimit], "�")
+	}
+	return logs, nil
+}

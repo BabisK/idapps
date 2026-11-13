@@ -68,7 +68,35 @@ type InvocationOptions struct {
 }
 
 // Invoke runs the built launcher and returns partial process and observation evidence on error.
-func (c *Checkout) Invoke(ctx context.Context, opt InvocationOptions) (p Process, observations []Observation, retErr error) {
+func (c *Checkout) Invoke(ctx context.Context, opt InvocationOptions) (Process, []Observation, error) {
+	return c.invoke(ctx, opt, nil)
+}
+
+// InvokeSession runs the launcher through the session's private acquisition proxy.
+func (c *Checkout) InvokeSession(ctx context.Context, session *Session, opt InvocationOptions) (Process, []Observation, error) {
+	if session == nil || opt.State != session.State {
+		return Process{}, nil, fmt.Errorf("invocation requires the session's isolation")
+	}
+	if opt.Timeout <= 0 {
+		return Process{}, nil, fmt.Errorf("a positive invocation timeout is required")
+	}
+	ctx, cancel := context.WithTimeout(ctx, opt.Timeout)
+	defer cancel()
+	done, err := session.beginAcquisition()
+	if err != nil {
+		return Process{}, nil, err
+	}
+	defer done()
+	if err = session.sameEngine(ctx); err != nil {
+		return Process{}, nil, err
+	}
+	if err = session.preflightInvocation(ctx, c.Binary, opt.Args); err != nil {
+		return Process{}, nil, err
+	}
+	return c.invoke(ctx, opt, session)
+}
+
+func (c *Checkout) invoke(ctx context.Context, opt InvocationOptions, session *Session) (p Process, observations []Observation, retErr error) {
 	p = Process{Argv: append([]string{"idapps"}, opt.Args...)}
 	secrets := make(map[string]bool)
 	for _, v := range opt.Redact {
@@ -135,7 +163,7 @@ func (c *Checkout) Invoke(ctx context.Context, opt InvocationOptions) (p Process
 		return p, nil, err
 	}
 	defer os.RemoveAll(root)
-	o, host, err := startObserver(root, opt.State.Endpoint)
+	o, host, err := startObserverWithSession(root, opt.State.Endpoint, session)
 	if err != nil {
 		return p, nil, err
 	}
@@ -159,6 +187,7 @@ func (c *Checkout) Invoke(ctx context.Context, opt InvocationOptions) (p Process
 	cmd.Stderr = &stderr
 	err = cmd.Run()
 	observations = o.close()
+	defer func() { retErr = errors.Join(retErr, o.acquisitionError()) }()
 	for i := range observations {
 		if observations[i].Err != nil {
 			observations[i].Err = fmt.Errorf("%s", clean(observations[i].Err.Error()))
