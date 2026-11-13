@@ -31,7 +31,7 @@ var _ = Describe("bounded launcher invocation", func() {
 		defer os.RemoveAll(dir)
 		binary := filepath.Join(dir, "idapps")
 		Expect(os.WriteFile(binary, []byte("#!/bin/sh\nread x\nprintf '%s' \"$x\"\nprintf error >&2\nexit 7\n"), 0700)).To(Succeed())
-		state := &Isolation{Root: dir, ownedRoot: dir, Endpoint: engine.Endpoint{Host: "unix:///unused"}}
+		state := newTestIsolation(dir)
 		c := Checkout{Binary: binary, temporary: dir}
 		p, _, err := c.Invoke(context.Background(), InvocationOptions{State: state, Dir: dir, Timeout: time.Second, Args: []string{"space argument"}, Stdin: []byte("input\n")})
 		Expect(err).NotTo(HaveOccurred())
@@ -47,7 +47,7 @@ var _ = Describe("bounded launcher invocation", func() {
 		binary := filepath.Join(dir, "idapps")
 		Expect(os.WriteFile(binary, []byte("#!/bin/sh\nprintf '%s' \"$TOKEN\"\nexec sleep 5\n"), 0700)).To(Succeed())
 		c := Checkout{Binary: binary, temporary: dir}
-		state := &Isolation{Root: dir, ownedRoot: dir, Endpoint: engine.Endpoint{Host: "unix:///unused"}}
+		state := newTestIsolation(dir)
 		p, _, err := c.Invoke(context.Background(), InvocationOptions{State: state, Dir: dir, Timeout: 100 * time.Millisecond, Env: map[string]string{"TOKEN": "sensitive-value"}, Redact: []string{"sensitive-value"}})
 		Expect(err).To(MatchError(context.DeadlineExceeded))
 		Expect(p.Stdout).To(Equal("[REDACTED]"))
@@ -58,7 +58,7 @@ var _ = Describe("bounded launcher invocation", func() {
 		Expect(err).NotTo(HaveOccurred())
 		defer os.RemoveAll(dir)
 		c := Checkout{Binary: "/unused", temporary: dir}
-		state := &Isolation{Root: dir, ownedRoot: dir, Endpoint: engine.Endpoint{Host: "unix:///unused"}}
+		state := newTestIsolation(dir)
 		_, _, err = c.Invoke(context.Background(), InvocationOptions{State: state, Dir: dir, Timeout: time.Second, Env: map[string]string{"DOCKER_HOST": "tcp://remote"}})
 		Expect(err).To(HaveOccurred())
 	})
@@ -384,7 +384,7 @@ var _ = Describe("invocation failures and work directory isolation", func() {
 	It("returns a start failure with argv and no fabricated exit status", func() {
 		dir := GinkgoT().TempDir()
 		c := Checkout{Binary: filepath.Join(dir, "absent"), temporary: dir}
-		state := &Isolation{Root: dir, ownedRoot: dir, Endpoint: engine.Endpoint{Host: "unix:///unused"}}
+		state := newTestIsolation(dir)
 		p, _, err := c.Invoke(context.Background(), InvocationOptions{State: state, Dir: dir, Args: []string{"argument"}, Timeout: time.Second})
 		Expect(err).To(HaveOccurred())
 		Expect(p.Argv).To(Equal([]string{"idapps", "argument"}))
@@ -395,7 +395,7 @@ var _ = Describe("invocation failures and work directory isolation", func() {
 		bin := filepath.Join(dir, "idapps")
 		Expect(os.WriteFile(bin, []byte("#!/bin/sh\nprintf partial\nexec sleep 5\n"), 0700)).To(Succeed())
 		c := Checkout{Binary: bin, temporary: dir}
-		state := &Isolation{Root: dir, ownedRoot: dir, Endpoint: engine.Endpoint{Host: "unix:///unused"}}
+		state := newTestIsolation(dir)
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		go func() { time.Sleep(200 * time.Millisecond); cancel() }()
@@ -410,7 +410,7 @@ var _ = Describe("invocation failures and work directory isolation", func() {
 		sentinel := filepath.Join(foreign, "sentinel")
 		Expect(os.WriteFile(sentinel, []byte("untouched"), 0600)).To(Succeed())
 		c := Checkout{Binary: "/unused", temporary: dir}
-		state := &Isolation{Root: dir, ownedRoot: dir, Endpoint: engine.Endpoint{Host: "unix:///unused"}}
+		state := newTestIsolation(dir)
 		for _, work := range []string{foreign, filepath.Join(dir, "escape")} {
 			if work != foreign {
 				Expect(os.Symlink(foreign, work)).To(Succeed())
@@ -429,11 +429,11 @@ var _ = Describe("invocation inputs", func() {
 		dir := GinkgoT().TempDir()
 		work := filepath.Join(dir, "work")
 		Expect(os.Mkdir(work, 0700)).To(Succeed())
-		Expect(os.Mkdir(filepath.Join(dir, "home"), 0700)).To(Succeed())
+		Expect(os.MkdirAll(filepath.Join(dir, "home"), 0700)).To(Succeed())
 		bin := filepath.Join(dir, "idapps")
 		Expect(os.WriteFile(bin, []byte("#!/bin/sh\nprintf '%s\\n%s\\n%s' \"$PWD\" \"$HOME\" \"$TOKEN\"\n"), 0700)).To(Succeed())
 		c := Checkout{Binary: bin, temporary: dir}
-		state := &Isolation{Root: dir, ownedRoot: dir, Endpoint: engine.Endpoint{Host: "unix:///unused"}}
+		state := newTestIsolation(dir)
 		p, _, err := c.Invoke(context.Background(), InvocationOptions{State: state, Dir: work, Env: map[string]string{"TOKEN": "secret-value"}, Redact: []string{"secret-value"}, Timeout: time.Second})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(p.Stdout).To(Equal(work + "\n" + filepath.Join(dir, "home") + "\n[REDACTED]"))
@@ -454,7 +454,7 @@ var _ = Describe("explicit evidence redaction", func() {
 		bin := filepath.Join(dir, "idapps")
 		Expect(os.WriteFile(bin, []byte("#!/bin/sh\ncat\n"), 0700)).To(Succeed())
 		c := Checkout{Binary: bin, temporary: dir}
-		state := &Isolation{Root: dir, ownedRoot: dir, Endpoint: engine.Endpoint{Host: "unix:///unused"}}
+		state := newTestIsolation(dir)
 		input := []byte("prefix-long prefix [REDACTED] multi\nline \xffsecret")
 		opts := InvocationOptions{State: state, Dir: dir, Timeout: time.Second, Stdin: input, Env: map[string]string{"FLAG": "1"}, Redact: []string{"prefix", "prefix-long", "prefix", "multi\nline", string([]byte{0xff}) + "secret", "REDACTED"}}
 		p, _, err := c.Invoke(context.Background(), opts)
@@ -468,7 +468,7 @@ var _ = Describe("explicit evidence redaction", func() {
 	It("redacts designated values in operational errors", func() {
 		dir := GinkgoT().TempDir()
 		c := Checkout{Binary: filepath.Join(dir, "secret-path"), temporary: dir}
-		state := &Isolation{Root: dir, ownedRoot: dir, Endpoint: engine.Endpoint{Host: "unix:///unused"}}
+		state := newTestIsolation(dir)
 		_, _, err := c.Invoke(context.Background(), InvocationOptions{State: state, Dir: dir, Timeout: time.Second, Redact: []string{"secret-path"}})
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).NotTo(ContainSubstring("secret-path"))
@@ -481,7 +481,7 @@ var _ = Describe("explicit redaction boundaries", func() {
 		bin := filepath.Join(dir, "idapps")
 		Expect(os.WriteFile(bin, []byte("#!/bin/sh\nprintf '%s' \"$FLAG\"\n"), 0700)).To(Succeed())
 		c := Checkout{Binary: bin, temporary: dir}
-		state := &Isolation{Root: dir, ownedRoot: dir, Endpoint: engine.Endpoint{Host: "unix:///unused"}}
+		state := newTestIsolation(dir)
 		p, _, err := c.Invoke(context.Background(), InvocationOptions{State: state, Dir: dir, Timeout: time.Second, Env: map[string]string{"FLAG": "1"}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(p.Stdout).To(Equal("1"))
@@ -491,10 +491,81 @@ var _ = Describe("explicit redaction boundaries", func() {
 		bin := filepath.Join(dir, "idapps")
 		Expect(os.WriteFile(bin, []byte("#!/bin/sh\nread first\nread second\nprintf '%s' \"$first\"\nprintf '%s' \"$second\" >&2\n"), 0700)).To(Succeed())
 		c := Checkout{Binary: bin, temporary: dir}
-		state := &Isolation{Root: dir, ownedRoot: dir, Endpoint: engine.Endpoint{Host: "unix:///unused"}}
+		state := newTestIsolation(dir)
 		p, _, err := c.Invoke(context.Background(), InvocationOptions{State: state, Dir: dir, Timeout: time.Second, Stdin: []byte("first-credential\nsecond-credential\n"), Redact: []string{"first-credential", "second-credential"}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(p.Stdout).To(Equal("[REDACTED]"))
 		Expect(p.Stderr).To(Equal("[REDACTED]"))
+	})
+})
+
+func newTestIsolation(dir string) *Isolation {
+	for _, name := range []string{"home", "cache", "config", "data", "docker"} {
+		if err := os.MkdirAll(filepath.Join(dir, name), 0700); err != nil {
+			panic(err)
+		}
+	}
+	return &Isolation{Root: dir, ownedRoot: dir, Endpoint: engine.Endpoint{Host: "unix:///unused"}}
+}
+
+var _ = Describe("bounded subprocess safety", func() {
+	It("drains oversized output, reports truncation, and retains exit status", func() {
+		dir := GinkgoT().TempDir()
+		state := newTestIsolation(dir)
+		marker := filepath.Join(dir, "drained")
+		bin := filepath.Join(dir, "idapps")
+		script := "#!/bin/sh\nhead -c 1100000 /dev/zero\nhead -c 1100000 /dev/zero >&2\nprintf done > " + marker + "\n"
+		Expect(os.WriteFile(bin, []byte(script), 0700)).To(Succeed())
+		c := Checkout{Binary: bin, temporary: dir}
+		p, _, err := c.Invoke(context.Background(), InvocationOptions{State: state, Dir: dir, Timeout: 5 * time.Second})
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("truncated"))
+		Expect(p.Stdout).To(HaveSuffix("[output truncated]"))
+		Expect(p.Stderr).To(HaveSuffix("[output truncated]"))
+		Expect(len(p.Stdout)).To(BeNumerically("<", streamLimit+100))
+		Expect(*p.ExitCode).To(Equal(0))
+		Expect(marker).To(BeAnExistingFile())
+	})
+	It("stops descendants on cancellation", func() {
+		dir := GinkgoT().TempDir()
+		state := newTestIsolation(dir)
+		marker := filepath.Join(dir, "descendant")
+		bin := filepath.Join(dir, "idapps")
+		Expect(os.WriteFile(bin, []byte("#!/bin/sh\n(sleep 0.5; printf unsafe > "+marker+") &\nwait\n"), 0700)).To(Succeed())
+		c := Checkout{Binary: bin, temporary: dir}
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		_, _, err := c.Invoke(ctx, InvocationOptions{State: state, Dir: dir, Timeout: 2 * time.Second})
+		Expect(err).To(MatchError(context.DeadlineExceeded))
+		Consistently(func() bool { _, e := os.Stat(marker); return os.IsNotExist(e) }, 700*time.Millisecond, 50*time.Millisecond).Should(BeTrue())
+	})
+	DescribeTable("rejects symlinked isolation directories without touching the target", func(name string) {
+		dir := GinkgoT().TempDir()
+		state := newTestIsolation(dir)
+		personal := GinkgoT().TempDir()
+		sentinel := filepath.Join(personal, "sentinel")
+		Expect(os.WriteFile(sentinel, []byte("safe"), 0600)).To(Succeed())
+		Expect(os.Remove(filepath.Join(dir, name))).To(Succeed())
+		Expect(os.Symlink(personal, filepath.Join(dir, name))).To(Succeed())
+		c := Checkout{Binary: "/unused", temporary: dir}
+		_, _, err := c.Invoke(context.Background(), InvocationOptions{State: state, Dir: dir, Timeout: time.Second})
+		Expect(err).To(HaveOccurred())
+		b, e := os.ReadFile(sentinel)
+		Expect(e).NotTo(HaveOccurred())
+		Expect(string(b)).To(Equal("safe"))
+	}, Entry("home", "home"), Entry("config", "config"))
+	It("passes secret arguments unchanged while redacting process evidence", func() {
+		dir := GinkgoT().TempDir()
+		state := newTestIsolation(dir)
+		marker := filepath.Join(dir, "arg")
+		bin := filepath.Join(dir, "idapps")
+		Expect(os.WriteFile(bin, []byte("#!/bin/sh\nprintf '%s' \"$1\" > "+marker+"\n"), 0700)).To(Succeed())
+		c := Checkout{Binary: bin, temporary: dir}
+		p, _, err := c.Invoke(context.Background(), InvocationOptions{State: state, Dir: dir, Timeout: time.Second, Args: []string{"private-argument"}, Redact: []string{"private-argument"}})
+		Expect(err).NotTo(HaveOccurred())
+		b, e := os.ReadFile(marker)
+		Expect(e).NotTo(HaveOccurred())
+		Expect(string(b)).To(Equal("private-argument"))
+		Expect(p.Argv).To(Equal([]string{"idapps", "[REDACTED]"}))
 	})
 })
