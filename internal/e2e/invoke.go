@@ -125,6 +125,11 @@ func (c *Checkout) Invoke(ctx context.Context, opt InvocationOptions) (p Process
 	if err := isolatedDir(opt.State.Root, opt.Dir); err != nil {
 		return p, nil, err
 	}
+	for _, name := range []string{"home", "cache", "config", "data", "docker"} {
+		if err := isolatedDir(opt.State.Root, filepath.Join(opt.State.Root, name)); err != nil {
+			return p, nil, fmt.Errorf("invalid isolated %s directory: %w", name, err)
+		}
+	}
 	root, err := os.MkdirTemp(c.temporary, "invoke-")
 	if err != nil {
 		return p, nil, err
@@ -137,6 +142,7 @@ func (c *Checkout) Invoke(ctx context.Context, opt InvocationOptions) (p Process
 	ctx, cancel := context.WithTimeout(ctx, opt.Timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.Binary, opt.Args...)
+	configureProcessGroup(cmd)
 	cmd.Dir = opt.Dir
 	cmd.WaitDelay = time.Second
 	cmd.Stdin = bytes.NewReader(opt.Stdin)
@@ -148,7 +154,7 @@ func (c *Checkout) Invoke(ctx context.Context, opt InvocationOptions) (p Process
 		}
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
-	var stdout, stderr bytes.Buffer
+	var stdout, stderr cappedOutput
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err = cmd.Run()
@@ -168,6 +174,9 @@ func (c *Checkout) Invoke(ctx context.Context, opt InvocationOptions) (p Process
 	}
 	if ctx.Err() != nil {
 		return p, observations, ctx.Err()
+	}
+	if stdout.truncated || stderr.truncated {
+		return p, observations, fmt.Errorf("launcher output truncated")
 	}
 	if _, ok := err.(*exec.ExitError); ok {
 		return p, observations, nil
@@ -201,4 +210,34 @@ func isolatedDir(root, dir string) error {
 		}
 	}
 	return nil
+}
+
+const streamLimit = 1 << 20
+
+type cappedOutput struct {
+	buf       bytes.Buffer
+	truncated bool
+}
+
+func (c *cappedOutput) Write(p []byte) (int, error) {
+	n := len(p)
+	remaining := streamLimit - c.buf.Len()
+	if remaining > 0 {
+		take := len(p)
+		if take > remaining {
+			take = remaining
+		}
+		c.buf.Write(p[:take])
+	}
+	if n > remaining {
+		c.truncated = true
+	}
+	return n, nil
+}
+func (c *cappedOutput) String() string {
+	s := c.buf.String()
+	if c.truncated {
+		s += "\n[output truncated]"
+	}
+	return s
 }

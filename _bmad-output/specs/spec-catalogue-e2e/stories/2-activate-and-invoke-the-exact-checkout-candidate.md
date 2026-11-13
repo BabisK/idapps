@@ -5,7 +5,7 @@ created: '2026-11-13'
 status: 'done'
 baseline_revision: '81c808b1646f58ee29128ca29bda526c10914603'
 review_loop_iteration: 0
-followup_review_recommended: true
+followup_review_recommended: false
 context: []
 warnings: [oversized]
 deferred: []
@@ -101,6 +101,26 @@ IDs and provenance. Keep these technical identities unchanged; the actual-launch
 regression retains a `1` in the container ID, declared tag and resolved image under
 `FLAG=1`. Textual streams/argv/errors still use explicitly designated secret values.
 
+### 2026-11-13 — Follow-up review pass
+
+- verdicts: 15 findings — high 0, medium 10, low 0, false 5, maybe-false 0
+- findings (verification-gap, blind, edge-case, then intent-alignment reporting order):
+  - `[medium]` `[patch]` Returned argv redaction lacks boundary coverage — add a designated secret argument, verify the process receives its original bytes in an owned side-effect file, and assert redacted Process.Argv.
+  - `[false]` `[reject]` Technical container/image strings should be redacted — these are exact provenance and resource identities, not credential text. Valid declared Docker references cannot contain registry authentication, and opaque IDs are not secret-bearing payloads; lexical coincidence with a credential must not corrupt an image or cleanup identity. The existing FLAG=1 regression protects this intentional boundary.
+  - `[medium]` `[patch]` Transport failures before headers lose create attempts — publish one attempt observation before forwarding and update it through the proxy error handler with unresolved declaration/error evidence. Shares the create-attempt lifecycle root below.
+  - `[medium]` `[patch]` Truncated create responses lose declaration/available ID — retain the known declaration and trustworthy ID when the received bytes contain valid JSON, then report the read failure without duplicate observations. Shares the same incomplete-attempt lifecycle root.
+  - `[medium]` `[patch]` Unbounded output buffers can exhaust memory before timeout — retain at most 1 MiB per stream while continuing to drain, mark truncation and return an observable failure while preserving exit/cancellation status.
+  - `[medium]` `[patch]` Descendants survive direct-child cancellation — configure an owned Linux process group and cancel that group; a delayed descendant side-effect test verifies it cannot keep writing after cancellation. Non-Linux compilation uses a platform stub and runtime isolation remains explicitly Linux-only.
+  - `[medium]` `[patch]` Home/config/cache/data/docker directories can escape isolation through symlinks — validate every required directory before launch and reject symlinked home/config cases without touching external sentinels.
+  - `[medium]` `[patch]` Concurrent capture mutation guards lack tests — use a private test-support build runner seam to coordinate source, captured-source and HEAD changes while the build is blocked; assert contextual rejection and absent build provenance. The public real-build integration remains intact; no production launcher hook or public API is added.
+  - `[medium]` `[patch]` Unexpected catalogue and pre-existing-state activation failures lack tests — verify unexpected-entry rejection and foreign-file-blocked activation preserve previous generation, links and foreign sentinel with no new provenance.
+  - `[false]` `[reject]` A designated substring in an image declaration requires rewriting it — same refutation as the blind metadata finding: the public descriptor identity is required exact technical evidence, and credential string replacement is limited to the documented textual argv/streams/diagnostic fields.
+  - `[medium]` `[patch]` Partial successful-create reads discard acquisition evidence — same demonstrated root as the blind truncated-body finding; valid available ID survives the read error and the proxy records only one attempt.
+  - `[false]` `[reject]` Independent APIs and optional Build do not enforce every possible caller composition — carried: supported successful Capture returns build provenance and the intended composition is exercised through the real launcher. Controlled in-package process fixtures are not a prepared-run orchestrator; runner/state/result association remains story 6.
+  - `[false]` `[reject]` Explicit designation does not detect every possible secret and leaves IDs unchanged — carried: producers enumerate known credentials through Redact, while technical identities remain exact. No general credential-discovery guarantee is introduced by this support story.
+  - `[false]` `[reject]` Fake local protocol tests do not prove live Docker timing — carried: default tests are explicitly offline, prove observation-before-start protocol ordering, and claim no actual engine acceptance before downstream suites/verification.
+  - `[medium]` `[patch]` Representative tests leave additional failure-matrix branches unverified — add the mutation/activation cases above plus independent unavailable pinned-toolchain and empty-module-cache dependency cases; both fail offline without successful build provenance or downloads.
+
 ## Design Notes
 
 Capture a stable temporary snapshot of every regular file and directory under the checkout, including tracked, untracked and ignored files, generated files and embedded assets; exclude only `.git` and the helper's own output, which must be outside the checkout. Include sorted relative path, type, executable mode and bytes using unambiguous length framing. Deletion changes the inventory. Reject symlinks and other non-regular entries rather than follow outside content or silently omit it; fail on unreadable entries or concurrent changes. Snapshot content is private temporary material and must not be emitted as evidence. Capture full `git rev-parse HEAD` separately and require the canonical 40 lowercase hex accepted by the store. Build and archive from the same snapshot; verify the source inventory remains unchanged through capture/build and fail on drift.
@@ -122,7 +142,7 @@ Image inspection has a bounded deadline. Retain the returned create ID even if i
 ## Auto Run Result
 
 Status: done
-Checkpoint: Specification approved on 2026-11-13. No story 2 completion checkpoint; perform recommended follow-up review before story 3 planning.
+Checkpoint: Specification approved on 2026-11-13. No story 2 completion checkpoint; follow-up complete and story 3 planning may proceed.
 
 Branch: `feat/catalogue-e2e`
 Planning baseline: `81c808b1646f58ee29128ca29bda526c10914603`
@@ -169,7 +189,7 @@ with evidence, none deferred. The supplemental orchestrator identity-preservatio
 patch adds one medium entry. Total patched entries: high 0, medium 11, low 1.
 No intent gap or spec repair loop was required.
 
-Follow-up review recommended: true, because at least two medium entries were patched
+Initial recommendation (superseded by the completed follow-up below): true, because at least two medium entries were patched
 on this first pass. The remaining independent-review risk is the changed redaction
 boundary and rejected-create evidence added after the initial reviews. These pass
 regressions and orchestrator inspection; a fresh follow-up will inspect the patched
@@ -201,3 +221,39 @@ retain compilation/default-test behavior without a new Docker support claim. Pro
 must designate each known credential with `InvocationOptions.Redact`; arbitrary inputs
 are not presumed secret, and the support primitives must be composed with the intended
 captured checkout/state by their caller.
+
+
+### Completed follow-up review
+
+All four fresh review layers used `gpt-6.1-sol` at medium effort, with implementation
+fixes by `gpt-6.1-terra` at medium effort. The 15 findings are individually logged:
+ten patch rows resolve through eight medium root-cause entries (including the shared
+incomplete-create-attempt lifecycle), five rejected findings, no deferrals. An
+additional low orchestrator correction makes the activation preservation test use
+Windows `.exe` links/sentinels. Patched entry counts: high 0, medium 8, low 1.
+
+Create attempts are now retained through connection refusal, EOF and truncated
+response errors, with any trustworthy ID and one observation per attempt. Stream
+retention is bounded to 1 MiB per stream, continues draining and reports truncation
+as an error. Linux invocation uses its own process group for cancellation; every
+required isolation directory is checked before launch. New tests exercise blocked
+capture source/snapshot/HEAD mutation, unavailable toolchains/dependencies, unsafe
+activation preserving existing state, and secret argv delivery versus evidence.
+The private `captureWithBuild` seam changes no production launcher API or behavior.
+Platform support files `process_linux.go` and `process_other.go` implement cancellation
+and a non-Linux compile stub respectively.
+
+Verification: the uncached suite ran 141/141 specs with zero failed/pending/skipped;
+`go test ./...`, the race-enabled e2e suite, catalogue compatibility and Windows
+cross-compilation passed. The final Windows link-suffix test correction also passed
+focused activation tests, then the prescribed full verification and Windows compile
+were rerun successfully. `git diff --check` passes. The orchestrator read every
+incremental source/test change and new platform file, and refreshed the review diff.
+All original matrix behaviors remain covered by tests that ran and passed.
+
+Follow-up review recommended: false. This follow-up patched zero high findings;
+under the workflow it has converged regardless of medium patch volume. The initial
+redaction/create-evidence risks received a fresh independent review and regression
+verification. No unresolved finding remains; the earlier runtime and explicit
+credential-designation limits still apply. Real-Docker fixture/resource lifecycle
+and acceptance remain the downstream stories, with no new platform runtime claim.

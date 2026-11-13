@@ -64,37 +64,55 @@ func startObserver(dir string, endpoint engine.Endpoint) (*observer, string, err
 	}}
 	proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: "docker"})
 	proxy.Transport = o.transport
+	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
+		if idx, ok := r.Context().Value(observationKey{}).(int); ok {
+			o.mu.Lock()
+			obs := &o.observations[idx]
+			if obs.Err == nil || obs.Err.Error() == "container create pending" {
+				obs.Err = fmt.Errorf("container create transport: %w", err)
+			}
+			o.mu.Unlock()
+		}
+		http.Error(w, "Docker proxy request failed", http.StatusBadGateway)
+	}
 	proxy.ModifyResponse = func(resp *http.Response) error {
 		req := resp.Request
 		if req.Method != "POST" || !strings.HasSuffix(req.URL.Path, "/containers/create") {
 			return nil
 		}
+		index, _ := req.Context().Value(observationKey{}).(int)
 		declared, _ := req.Context().Value(imageKey{}).(string)
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			o.mu.Lock()
-			o.observations = append(o.observations, Observation{Image: Image{Declared: declared}, Err: fmt.Errorf("container create returned HTTP %d", resp.StatusCode)})
+			o.observations[index].Err = fmt.Errorf("container create returned HTTP %d", resp.StatusCode)
 			o.mu.Unlock()
 			return nil
 		}
 		body, e := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		resp.Body = io.NopCloser(bytes.NewReader(body))
-		if e != nil {
-			return e
-		}
 		var result struct {
 			ID string `json:"Id"`
 		}
-		if json.Unmarshal(body, &result) != nil || result.ID == "" {
+		decodeErr := json.Unmarshal(body, &result)
+		if e != nil {
 			o.mu.Lock()
-			o.observations = append(o.observations, Observation{Image: Image{Declared: declared}, Err: fmt.Errorf("container create response has no valid ID")})
+			if decodeErr == nil {
+				o.observations[index].ContainerID = result.ID
+			}
+			o.observations[index].Err = fmt.Errorf("read container create response: %w", e)
+			o.mu.Unlock()
+			return e
+		}
+		if decodeErr != nil || result.ID == "" {
+			o.mu.Lock()
+			o.observations[index].Err = fmt.Errorf("container create response has no valid ID")
 			o.mu.Unlock()
 			return nil
 		}
 		obs := Observation{ContainerID: result.ID, Image: Image{Declared: declared}, Err: fmt.Errorf("container inspection interrupted")}
 		o.mu.Lock()
-		index := len(o.observations)
-		o.observations = append(o.observations, obs)
+		o.observations[index] = obs
 		o.mu.Unlock()
 		ctx, cancel := context.WithTimeout(base, 5*time.Second)
 		defer cancel()
@@ -134,17 +152,28 @@ func startObserver(dir string, endpoint engine.Endpoint) (*observer, string, err
 		o.mu.Unlock()
 		defer o.done.Done()
 		if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/containers/create") {
+			o.mu.Lock()
+			index := len(o.observations)
+			o.observations = append(o.observations, Observation{Err: fmt.Errorf("container create pending")})
+			o.mu.Unlock()
 			b, e := io.ReadAll(r.Body)
+			var v struct {
+				Image string `json:"Image"`
+			}
+			_ = json.Unmarshal(b, &v)
+			o.mu.Lock()
+			o.observations[index].Image.Declared = v.Image
+			if e != nil {
+				o.observations[index].Err = fmt.Errorf("read container create request: %w", e)
+			}
+			o.mu.Unlock()
 			if e != nil {
 				http.Error(w, "read create request", 400)
 				return
 			}
 			r.Body = io.NopCloser(bytes.NewReader(b))
-			var v struct {
-				Image string `json:"Image"`
-			}
-			_ = json.Unmarshal(b, &v)
-			r = r.WithContext(context.WithValue(r.Context(), imageKey{}, v.Image))
+			ctx := context.WithValue(r.Context(), imageKey{}, v.Image)
+			r = r.WithContext(context.WithValue(ctx, observationKey{}, index))
 		}
 		proxy.ServeHTTP(w, r)
 	})
@@ -163,6 +192,7 @@ func startObserver(dir string, endpoint engine.Endpoint) (*observer, string, err
 }
 
 type imageKey struct{}
+type observationKey struct{}
 
 func (o *observer) close() []Observation {
 	o.mu.Lock()

@@ -28,6 +28,10 @@ func (c *Checkout) Close() error { return os.RemoveAll(c.temporary) }
 
 // Capture builds the exact checkout using an existing offline module cache.
 func Capture(ctx context.Context, root, moduleCache string) (*Checkout, error) {
+	return captureWithBuild(ctx, root, moduleCache, func(cmd *exec.Cmd) error { return cmd.Run() })
+}
+
+func captureWithBuild(ctx context.Context, root, moduleCache string, build func(*exec.Cmd) error) (*Checkout, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
@@ -89,7 +93,7 @@ func Capture(ctx context.Context, root, moduleCache string) (*Checkout, error) {
 	cmd := exec.CommandContext(ctx, goExe, "build", "-mod=readonly", "-buildvcs=false", "-o", c.Binary, ".")
 	cmd.Dir = c.Root
 	cmd.Env = []string{"PATH=" + filepath.Join(runtime.GOROOT(), "bin"), "HOME=" + tmp, "GOENV=off", "GOWORK=off", "GOFLAGS=", "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0", "GOCACHE=" + filepath.Join(tmp, "gocache"), "GOMODCACHE=" + moduleCache, "TMPDIR=" + tmp}
-	buildErr := cmd.Run()
+	buildErr := build(cmd)
 	rev = exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--verify", "HEAD")
 	rev.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + tmp, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
 	latest, revErr := rev.Output()

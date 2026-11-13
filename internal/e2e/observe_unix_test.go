@@ -220,3 +220,53 @@ var _ = Describe("unsuccessful Docker creates", func() {
 		Expect(got[0].Err).To(HaveOccurred())
 	}, Entry("rejected create", 500, `{"message":"rejected"}`), Entry("malformed response", 201, `{`), Entry("missing ID", 201, `{}`))
 })
+
+var _ = Describe("failed Docker create transport", func() {
+	DescribeTable("records a single unresolved observation", func(mode string) {
+		dir := GinkgoT().TempDir()
+		socket := filepath.Join(dir, "engine.sock")
+		if mode != "refused" {
+			l, err := net.Listen("unix", socket)
+			Expect(err).NotTo(HaveOccurred())
+			defer l.Close()
+			go func() {
+				c, e := l.Accept()
+				if e != nil {
+					return
+				}
+				defer c.Close()
+				req, e := http.ReadRequest(bufio.NewReader(c))
+				if e != nil {
+					return
+				}
+				io.Copy(io.Discard, req.Body)
+				req.Body.Close()
+				if mode == "truncated" {
+					io.WriteString(c, "HTTP/1.1 201 Created\r\nContent-Length: 100\r\n\r\n{\"Id\":\"partial-id\"}")
+				}
+			}()
+		}
+		pdir := filepath.Join(dir, "proxy")
+		Expect(os.Mkdir(pdir, 0700)).To(Succeed())
+		observer, host, err := startObserver(pdir, engine.Endpoint{Host: "unix://" + socket})
+		Expect(err).NotTo(HaveOccurred())
+		client := &http.Client{Timeout: time.Second, Transport: &http.Transport{DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+			return net.Dial("unix", strings.TrimPrefix(host, "unix://"))
+		}}}
+		resp, err := client.Post("http://docker/containers/create", "application/json", strings.NewReader(`{"Image":"candidate:tag"}`))
+		if err == nil {
+			io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+		}
+		got := observer.close()
+		Expect(got).To(HaveLen(1))
+		Expect(got[0].Image.Declared).To(Equal("candidate:tag"))
+		Expect(got[0].Image.Resolved).To(BeNil())
+		Expect(got[0].Err).To(HaveOccurred())
+		if mode == "truncated" {
+			Expect(got[0].ContainerID).To(Equal("partial-id"))
+		} else {
+			Expect(got[0].ContainerID).To(BeEmpty())
+		}
+	}, Entry("unreachable socket", "refused"), Entry("EOF before response", "eof"), Entry("truncated body with complete JSON", "truncated"))
+})

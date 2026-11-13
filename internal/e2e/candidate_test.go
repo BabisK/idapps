@@ -1,9 +1,13 @@
 package e2e
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -44,3 +48,88 @@ var _ = Describe("checkout inventory", func() {
 		Expect(checkReplacements(root)).NotTo(Succeed())
 	})
 })
+
+var _ = Describe("candidate build mutation guards", func() {
+	DescribeTable("rejects changed build inputs without build provenance", func(change string) {
+		root, cache := candidateFixture()
+		started := make(chan string, 1)
+		release := make(chan struct{})
+		defer close(release)
+		type result struct {
+			c   *Checkout
+			err error
+		}
+		done := make(chan result, 1)
+		go func() {
+			c, err := captureWithBuild(context.Background(), root, cache, func(cmd *exec.Cmd) error { started <- cmd.Dir; <-release; return nil })
+			done <- result{c, err}
+		}()
+		var snapshot string
+		Eventually(started, time.Second).Should(Receive(&snapshot))
+		switch change {
+		case "source":
+			Expect(os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\nfunc main(){println(1)}\n"), 0600)).To(Succeed())
+		case "snapshot":
+			Expect(os.WriteFile(filepath.Join(snapshot, "main.go"), []byte("package main\nfunc main(){println(2)}\n"), 0600)).To(Succeed())
+		case "head":
+			gitFixture(root, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "new head")
+		}
+		release <- struct{}{}
+		var got result
+		Eventually(done, 5*time.Second).Should(Receive(&got))
+		if got.c != nil {
+			defer got.c.Close()
+		}
+		Expect(got.err).To(HaveOccurred())
+		Expect(got.err.Error()).To(ContainSubstring("changed during capture or build"))
+		Expect(got.c.Build).To(BeNil())
+	}, Entry("checkout source", "source"), Entry("captured source", "snapshot"), Entry("HEAD", "head"))
+	It("rejects an unavailable pinned toolchain", func() {
+		root, cache := candidateFixture()
+		Expect(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.invalid/test\n\ngo 1.1.0\n"), 0600)).To(Succeed())
+		c, err := Capture(context.Background(), root, cache)
+		if c != nil {
+			defer c.Close()
+		}
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("requires Go"))
+		Expect(c.Build).To(BeNil())
+	})
+	It("fails offline for an unavailable dependency in an empty cache", func() {
+		root, cache := candidateFixture()
+		mod := "module example.invalid/test\n\ngo " + strings.TrimPrefix(runtime.Version(), "go") + "\n\nrequire example.invalid/missing v1.0.0\n"
+		Expect(os.WriteFile(filepath.Join(root, "go.mod"), []byte(mod), 0600)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\nimport _ \"example.invalid/missing\"\nfunc main(){}\n"), 0600)).To(Succeed())
+		c, err := Capture(context.Background(), root, cache)
+		if c != nil {
+			defer c.Close()
+		}
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("build candidate"))
+		Expect(c.Build).To(BeNil())
+		entries, e := os.ReadDir(cache)
+		Expect(e).NotTo(HaveOccurred())
+		Expect(entries).To(BeEmpty())
+	})
+})
+
+func gitFixture(root string, args ...string) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = root
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + root, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
+	b, err := cmd.CombinedOutput()
+	Expect(err).NotTo(HaveOccurred(), string(b))
+}
+func candidateFixture() (string, string) {
+	base := GinkgoT().TempDir()
+	root := filepath.Join(base, "checkout")
+	cache := filepath.Join(base, "cache")
+	Expect(os.Mkdir(root, 0700)).To(Succeed())
+	Expect(os.Mkdir(cache, 0700)).To(Succeed())
+	Expect(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.invalid/test\n\ngo "+strings.TrimPrefix(runtime.Version(), "go")+"\n"), 0600)).To(Succeed())
+	Expect(os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\nfunc main(){}\n"), 0600)).To(Succeed())
+	gitFixture(root, "init", "-q")
+	gitFixture(root, "add", ".")
+	gitFixture(root, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "initial")
+	return root, cache
+}
