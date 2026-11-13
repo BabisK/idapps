@@ -457,3 +457,146 @@ type observerInfoTransport struct{}
 func (observerInfoTransport) RoundTrip(*http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"ID":"engine"}`)), Header: make(http.Header)}, nil
 }
+
+var _ = Describe("session proxy mutation and uncertain acquisition", func() {
+	It("forwards only mutations of acquired resources", func() {
+		dir := GinkgoT().TempDir()
+		socket := filepath.Join(dir, "engine.sock")
+		l, err := net.Listen("unix", socket)
+		Expect(err).NotTo(HaveOccurred())
+		var mutations atomic.Int32
+		server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path == "/info":
+				io.WriteString(w, `{"ID":"engine"}`)
+			case r.Method == "GET" && strings.Contains(r.URL.Path, "/containers/"):
+				id := strings.Split(r.URL.Path, "/")[2]
+				if id == "alias" {
+					id = "owned"
+				}
+				fmt.Fprintf(w, `{"Id":%q,"Config":{"Labels":{}}}`, id)
+			case r.Method == "GET" && strings.Contains(r.URL.Path, "/volumes/"):
+				fmt.Fprint(w, `{"Name":"data","CreatedAt":"time","Labels":{"io.idapps.installation":"install","io.idapps.app":"app"}}`)
+			default:
+				mutations.Add(1)
+				w.WriteHeader(http.StatusNoContent)
+			}
+		})}
+		go server.Serve(l)
+		defer server.Close()
+		tr := &http.Transport{DialContext: func(_ context.Context, _, _ string) (net.Conn, error) { return net.Dial("unix", socket) }}
+		s := &Session{EngineID: "engine", Installation: "install", client: &http.Client{Transport: tr}, containers: map[string]containerOwnership{"owned": {anonymous: true}}, volumes: map[string]volumeOwnership{"data": {app: "app", createdAt: "time"}}}
+		pdir := filepath.Join(dir, "proxy")
+		Expect(os.Mkdir(pdir, 0700)).To(Succeed())
+		o, host, err := startObserverWithSession(pdir, engine.Endpoint{Host: "unix://" + socket}, s)
+		Expect(err).NotTo(HaveOccurred())
+		client := &http.Client{Transport: &http.Transport{DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+			return net.Dial("unix", strings.TrimPrefix(host, "unix://"))
+		}}}
+		for _, tc := range []struct {
+			method, path string
+			status       int
+		}{{"POST", "/containers/owned/start", 204}, {"DELETE", "/volumes/data", 204}, {"POST", "/containers/foreign/stop", 403}, {"DELETE", "/containers/alias", 403}, {"DELETE", "/volumes/foreign", 403}} {
+			req, _ := http.NewRequest(tc.method, "http://docker"+tc.path, nil)
+			resp, e := client.Do(req)
+			Expect(e).NotTo(HaveOccurred())
+			Expect(resp.StatusCode).To(Equal(tc.status))
+			resp.Body.Close()
+		}
+		o.close()
+		Expect(mutations.Load()).To(Equal(int32(2)))
+	})
+	DescribeTable("reports an unresolved acquisition when a create response is delayed during shutdown", func(kind string) {
+		dir := GinkgoT().TempDir()
+		socket := filepath.Join(dir, "engine.sock")
+		l, err := net.Listen("unix", socket)
+		Expect(err).NotTo(HaveOccurred())
+		started := make(chan struct{})
+		release := make(chan struct{})
+		server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == "GET" {
+				http.NotFound(w, r)
+				return
+			}
+			close(started)
+			<-release
+		})}
+		go server.Serve(l)
+		defer func() { close(release); server.Close() }()
+		s := &Session{EngineID: "engine", Installation: "install", client: &http.Client{Transport: observerInfoTransport{}}, containers: map[string]containerOwnership{}, volumes: map[string]volumeOwnership{}}
+		done, err := s.beginAcquisition()
+		Expect(err).NotTo(HaveOccurred())
+		pdir := filepath.Join(dir, "proxy")
+		Expect(os.Mkdir(pdir, 0700)).To(Succeed())
+		o, host, err := startObserverWithSession(pdir, engine.Endpoint{Host: "unix://" + socket}, s)
+		Expect(err).NotTo(HaveOccurred())
+		client := &http.Client{Transport: &http.Transport{DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+			return net.Dial("unix", strings.TrimPrefix(host, "unix://"))
+		}}}
+		go func() {
+			path, body := "/containers/create", `{"Image":"image"}`
+			if kind == "volume" {
+				path, body = "/volumes/create", `{"Name":"data","Labels":{"io.idapps.installation":"install","io.idapps.app":"app"}}`
+			}
+			resp, _ := client.Post("http://docker"+path, "application/json", strings.NewReader(body))
+			if resp != nil {
+				resp.Body.Close()
+			}
+		}()
+		Eventually(started, time.Second).Should(BeClosed())
+		o.close()
+		done()
+		Expect(o.acquisitionError()).To(MatchError(ContainSubstring("unresolved")))
+		Expect(s.containers).To(BeEmpty())
+		Expect(s.volumes).To(BeEmpty())
+	}, Entry("container", "container"), Entry("volume", "volume"))
+	It("bounds an oversized create response while retaining the completed ID", func() {
+		dir := GinkgoT().TempDir()
+		socket := filepath.Join(dir, "engine.sock")
+		l, err := net.Listen("unix", socket)
+		Expect(err).NotTo(HaveOccurred())
+		server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, `{"Id":"exact","Warnings":"`+strings.Repeat("x", createIOLimit)+`"}`)
+		})}
+		go server.Serve(l)
+		defer server.Close()
+		s := &Session{EngineID: "engine", Installation: "install", client: &http.Client{Transport: observerInfoTransport{}}, containers: map[string]containerOwnership{}, volumes: map[string]volumeOwnership{}}
+		done, err := s.beginAcquisition()
+		Expect(err).NotTo(HaveOccurred())
+		pdir := filepath.Join(dir, "proxy")
+		Expect(os.Mkdir(pdir, 0700)).To(Succeed())
+		o, host, err := startObserverWithSession(pdir, engine.Endpoint{Host: "unix://" + socket}, s)
+		Expect(err).NotTo(HaveOccurred())
+		client := &http.Client{Timeout: time.Second, Transport: &http.Transport{DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+			return net.Dial("unix", strings.TrimPrefix(host, "unix://"))
+		}}}
+		resp, _ := client.Post("http://docker/containers/create", "application/json", strings.NewReader(`{"Image":"image"}`))
+		if resp != nil {
+			resp.Body.Close()
+		}
+		obs := o.close()
+		done()
+		Expect(s.containers).To(HaveKey("exact"))
+		Expect(obs[0].ContainerID).To(Equal("exact"))
+		Expect(obs[0].Err).To(MatchError(ContainSubstring("limit")))
+	})
+})
+
+var _ = Describe("create response bounds", func() {
+	It("accepts an exact-limit body and refuses one extra byte", func() {
+		for _, n := range []int{createIOLimit, createIOLimit + 1} {
+			r := &responseCapture{source: strings.NewReader(strings.Repeat("x", n))}
+			_, err := io.Copy(io.Discard, r)
+			Expect(r.body.Len()).To(Equal(createIOLimit))
+			if n == createIOLimit {
+				Expect(err).NotTo(HaveOccurred())
+			} else {
+				Expect(err).To(MatchError(ContainSubstring("limit")))
+			}
+		}
+	})
+	It("refuses oversized create requests", func() {
+		_, err := readCreateRequest(strings.NewReader(strings.Repeat("x", createIOLimit+1)))
+		Expect(err).To(MatchError(ContainSubstring("limit")))
+	})
+})

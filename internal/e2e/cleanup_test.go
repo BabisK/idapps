@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -27,6 +28,7 @@ var _ = Describe("session cleanup", func() {
 	var logsMissing, blockLogs bool
 	var logData []byte
 	var containerDeleteQuery string
+	var containerLabels, volumeLabels map[string]string
 	var options CleanupOptions
 	BeforeEach(func() {
 		engineID = "engine-1"
@@ -36,6 +38,8 @@ var _ = Describe("session cleanup", func() {
 		logsMissing, blockLogs = false, false
 		logData = []byte("known-secret")
 		containerDeleteQuery = ""
+		containerLabels = map[string]string{"io.idapps.installation": "installation", "io.idapps.app": "app"}
+		volumeLabels = map[string]string{"io.idapps.installation": "installation", "io.idapps.app": "app"}
 		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -58,13 +62,13 @@ var _ = Describe("session cleanup", func() {
 					w.WriteHeader(containerInspectStatus)
 					return
 				}
-				fmt.Fprint(w, `{"Id":"c1","Config":{"Labels":{"io.idapps.installation":"installation","io.idapps.app":"app"}}}`)
+				_ = json.NewEncoder(w).Encode(map[string]any{"Id": "c1", "Config": map[string]any{"Labels": containerLabels}})
 			case r.Method == "GET" && r.URL.Path == "/volumes/v1":
 				if volumeInspectStatus != http.StatusOK {
 					w.WriteHeader(volumeInspectStatus)
 					return
 				}
-				fmt.Fprintf(w, `{"Name":"v1","CreatedAt":%q,"Labels":{"io.idapps.installation":"installation","io.idapps.app":"app"}}`, volumeCreated)
+				_ = json.NewEncoder(w).Encode(map[string]any{"Name": "v1", "CreatedAt": volumeCreated, "Labels": volumeLabels})
 			case r.Method == "DELETE" && r.URL.Path == "/containers/c1":
 				containerDeleteQuery = r.URL.RawQuery
 				w.WriteHeader(containerDeleteStatus)
@@ -223,5 +227,35 @@ var _ = Describe("session cleanup", func() {
 		Expect(result.Diagnostics).To(HaveLen(1))
 		Expect(*result.Diagnostics[0].Details).To(Equal("[REDACTED]"))
 	})
+
+	DescribeTable("refuses missing or mismatched ownership labels while removing independent resources", func(container bool, label, value string) {
+		done, err := session.beginAcquisition()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(session.recordContainer("c1", "app", false)).To(Succeed())
+		Expect(session.recordVolume("v1", "app", true, map[string]string{"io.idapps.installation": "installation", "io.idapps.app": "app"}, "first")).To(Succeed())
+		done()
+		labels := volumeLabels
+		if container {
+			labels = containerLabels
+		}
+		if value == "" {
+			delete(labels, label)
+		} else {
+			labels[label] = value
+		}
+		_, err = session.Cleanup(options)
+		Expect(err).To(MatchError(ContainSubstring("ownership changed")))
+		mu.Lock()
+		defer mu.Unlock()
+		if container {
+			Expect(requests).NotTo(ContainElement("DELETE /containers/c1"))
+			Expect(requests).To(ContainElement("DELETE /volumes/v1"))
+		} else {
+			Expect(requests).NotTo(ContainElement("DELETE /volumes/v1"))
+			Expect(requests).To(ContainElement("DELETE /containers/c1"))
+		}
+	},
+		Entry("container missing installation", true, "io.idapps.installation", ""), Entry("container wrong installation", true, "io.idapps.installation", "foreign"), Entry("container missing app", true, "io.idapps.app", ""), Entry("container wrong app", true, "io.idapps.app", "foreign"),
+		Entry("volume missing installation", false, "io.idapps.installation", ""), Entry("volume wrong installation", false, "io.idapps.installation", "foreign"), Entry("volume missing app", false, "io.idapps.app", ""), Entry("volume wrong app", false, "io.idapps.app", "foreign"))
 
 })

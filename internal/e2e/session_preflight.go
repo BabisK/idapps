@@ -49,10 +49,7 @@ func (s *Session) preflightInvocation(ctx context.Context, binary string, args [
 	var app catalogue.App
 	var service bool
 	err = store.WithLock(ctx, func() error {
-		catalog, _, err := store.Snapshot()
-		if err != nil {
-			return err
-		}
+		catalog, _, snapshotErr := store.Snapshot()
 		found := false
 		if catalog != nil {
 			app, found = catalog.Apps[name]
@@ -66,9 +63,10 @@ func (s *Session) preflightInvocation(ctx context.Context, binary string, args [
 			if rec, ok := records[name]; ok && (!found || service) {
 				app = rec.Definition
 				service = true
+				return nil
 			}
 		}
-		return nil
+		return snapshotErr
 	})
 	if err != nil {
 		return fmt.Errorf("service preflight catalogue: %w", err)

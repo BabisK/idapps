@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/BabisK/idapps/internal/engine"
 	"github.com/BabisK/idapps/internal/update"
 )
 
@@ -20,6 +21,7 @@ import (
 // It does not contact Docker until explicitly constructed.
 type Session struct {
 	State        *Isolation
+	endpoint     engine.Endpoint
 	EngineID     string
 	Installation string
 	client       *http.Client
@@ -60,7 +62,7 @@ func NewSession(ctx context.Context, state *Isolation) (*Session, error) {
 	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", u.Path)
 	}}
-	s := &Session{State: state, client: &http.Client{Transport: tr}, transport: tr, drained: make(chan struct{}), containers: map[string]containerOwnership{}, volumes: map[string]volumeOwnership{}, helpers: map[string]os.FileInfo{}}
+	s := &Session{State: state, endpoint: state.Endpoint, client: &http.Client{Transport: tr}, transport: tr, drained: make(chan struct{}), containers: map[string]containerOwnership{}, volumes: map[string]volumeOwnership{}, helpers: map[string]os.FileInfo{}}
 	id, err := s.engineIdentity(ctx)
 	if err != nil {
 		tr.CloseIdleConnections()
