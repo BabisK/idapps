@@ -5,7 +5,7 @@ created: '2026-11-13'
 status: 'done'
 baseline_revision: '73b5c724a8fbac9eb10b2f07eefa478eefcca2dd'
 review_loop_iteration: 0
-followup_review_recommended: true
+followup_review_recommended: false
 context: []
 warnings: [oversized]
 deferred: []
@@ -86,6 +86,25 @@ deferred: []
   - `[false]` `[reject]` Unrestricted diagnostic strings do not exclude secrets — the approved contract assigns redaction to evidence producers. This package reads no environment or credentials and emits only supplied values; no secret-producing integration is introduced here.
   - `[false]` `[reject]` Shared support is ordinary Go source rather than restricted by test build tags — test-support packages must be importable by future test tooling; no production package imports internal/e2e, and no launcher dependency or behavior changes.
 
+### 2026-11-13 — Follow-up review pass
+
+- verdicts: 14 findings — high 0, medium 5, low 5, false 4, maybe-false 0
+- findings (blind, edge-case, verification-gap, then intent-alignment reporting order):
+  - `[medium]` `[patch]` Unpaired surrogate escapes are silently replaced — verified with a standalone Go decoder probe: raw UTF-8 is valid, decoding succeeds and stdout becomes U+FFFD; reject malformed surrogate sequences before normalization, retaining valid pairs and literal escaped backslashes. Shares the edge-case and intent findings below.
+  - `[low]` `[patch]` Nested validation errors omit fields and indexes — the scenario/image loops returned generic errors; add diagnostic/image paths so future producers can locate malformed evidence.
+  - `[low]` `[patch]` Shape validation map traversal changes the first error — existing object traversal is unordered; use stable traversal and retain the same accepted/rejected documents.
+  - `[low]` `[patch]` UTF-8 pointer and nested-fixture checks lack regression cases — add independently reported malformed optional diagnostic/selection pointers and nested image cases to protect the recursive validation added in the first pass.
+  - `[low]` `[patch]` Canonical hash golden contains only ASCII — add an independently calculated fixed escaping/Unicode/optional-field golden so a change to encoding/json escaping cannot silently change v1 IDs.
+  - `[low]` `[patch]` Optional object/member presence rules lack direct tests — add incomplete provenance and explicit-null optional-field cases while retaining acceptance of omitted optional evidence.
+  - `[medium]` `[patch]` Remaining sequential rejection assertions share a result — unlike the previously fixed loops, the unchanged optional-fields block still combined separate behaviors; split these into independently reported Ginkgo entries.
+  - `[medium]` `[patch]` Decoder normalizes unpaired UTF-16 surrogate escapes — same demonstrated root cause as the blind finding; reject these wire representations before Go repairs them.
+  - `[medium]` `[patch]` Populated process exit codes have no serialization coverage — add zero/nonzero pointer round trips and exact exit_code wire-key assertions, preserving absent status for partial execution.
+  - `[false]` `[reject]` Passed job plus failed scenarios/cleanup violates cross-outcome consistency — carried: these are independent observations and the approved contract assigns the overall verdict to the downstream gate; a nonzero process exit can be an expected successful assertion.
+  - `[medium]` `[patch]` Wire normalization diverges from evidence preservation — unpaired surrogate escapes reproduce the concrete divergence; fixed by the same pre-decode Unicode validation as the blind/edge-case findings.
+  - `[false]` `[reject]` Future consumers may omit BindResult — carried: actual planner/runner/gate integration is explicitly a later story; this story supplies and tests the binding boundary and does not declare decoding to establish freshness.
+  - `[false]` `[reject]` Free-form strings do not exclude secrets — carried: sanitization belongs to evidence producers; this package reads no environment or credentials and introduces no producing integration.
+  - `[false]` `[reject]` Ordinary internal/e2e source is not test-only compilation — carried: test-support packages must be importable by future test tooling, and no production package imports this package or acquires a test dependency.
+
 ## Design Notes
 
 ### V1 wire contract and API
@@ -110,7 +129,7 @@ Expose `Validate()` for plan and report, `SealPlan(Plan) (Plan, error)`, `Verify
 ## Auto Run Result
 
 Status: done
-Checkpoint: User approved story 1's specification on 2026-11-13. Await user input at `done_checkpoint: true` before advancing to story 2.
+Checkpoint: User approved story 1's specification, then authorized the follow-up review before advancing to story 2 on 2026-11-13. Follow-up is complete; story 2 planning may proceed.
 
 Branch: `feat/catalogue-e2e`
 Documentation baseline: `73b5c724a8fbac9eb10b2f07eefa478eefcca2dd`
@@ -137,7 +156,7 @@ evidence rather than silently repairing it.
 
 - `internal/e2e/contract.go` — shared evidence types, structural/relational validation, sealing and binding.
 - `internal/e2e/contract_json.go` — strict plan/report JSON encoding and decoding.
-- `internal/e2e/contract_test.go` — 52 independently reported Ginkgo scenarios, including fixed wire examples.
+- `internal/e2e/contract_test.go` — 94 independently reported Ginkgo scenarios, including fixed wire examples.
 - `internal/e2e/suite_test.go` — offline Ginkgo suite bootstrap.
 - This story file — approved specification, implementation state and review/verification record.
 
@@ -148,7 +167,7 @@ finding rows were fixed through seven patch entries (one shared UTF-8 root cause
 six were rejected with recorded evidence, and none were deferred. Patched entry
 counts: high 0, medium 4, low 3. No intent gap or spec repair loop was required.
 
-Follow-up review recommended: true, because this first pass patched at least two
+Initial review recommendation (superseded by the completed follow-up below): true, because the first pass patched at least two
 medium entries. The specific remaining review risk is the recursive UTF-8 validation
 and independent invocation-binding checks added after the initial independent reviews;
 they passed regression tests and orchestrator inspection but have not received a fresh
@@ -168,3 +187,32 @@ malformed JSON/identity/selection evidence; validated empty selection; unsuccess
 prerequisite/job/scenario/cleanup evidence; and tampered/unselected/mismatched binding.
 Actual Docker execution, evidence production/redaction and aggregate gate policy
 remain the explicitly separate downstream stories; no runtime support is claimed here.
+
+### Completed follow-up review
+
+All four fresh review layers used `gpt-6.1-sol` at medium effort. The 14 follow-up
+findings are individually recorded above: ten rows resolved through eight patch
+entries (three rows share the surrogate root cause), four carried rejections, no
+deferrals. Patched entry counts: high 0, medium 3, low 5. `gpt-6.1-terra` at medium
+effort applied the fixes. No spec repair loop or intent change was required.
+
+The decoder now rejects unpaired surrogate escapes before Go can normalize them,
+while retaining valid pairs and literal escape text. Diagnostic/image errors include
+paths and indexes; shape error ordering is deterministic. New independent tests cover
+optional/nested UTF-8, null and incomplete optional objects, populated zero/nonzero
+exit codes, remaining independent rejection cases and a fixed escaped Unicode/hash
+golden. The orchestrator additionally caught a masked surrogate test and required
+report-stdout cases that assert the Unicode guard's own error, independently of
+plan-ID or unknown-key rejection.
+
+Verification after the final fix: the uncached contract suite passes all 94 specs;
+`go test ./...`, `go run ./tools/catalogue-compat` and `git diff --check` pass.
+The orchestrator inspected all incremental source/test changes and regenerated the
+review diff. Every original matrix behavior remains covered, with no failed, pending
+or skipped contract scenarios. The original UTF-8 and invocation-binding review risks
+have received an independent follow-up pass and regression verification.
+
+Follow-up review recommended: false. This is a follow-up pass with zero high patches;
+the workflow defines it as converged regardless of the number of medium patches.
+Runtime consumers, producer-side redaction and real-Docker verification remain the
+separate downstream stories. No unresolved finding remains in this story.

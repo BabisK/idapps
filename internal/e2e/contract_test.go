@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"bytes"
+	"fmt"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"strings"
@@ -174,29 +175,25 @@ var _ = Describe("v1 wire compatibility", func() {
 	},
 		Entry("missing stdout", `"stdout":"",`, ``), Entry("null argv", `"argv":[]`, `"argv":null`), Entry("unknown field", `"stdout":""`, `"stdout":"","unknown":1`), Entry("duplicate field", `"stdout":""`, `"stdout":"","stdout":""`), Entry("unsupported version", `"version":1`, `"version":2`), Entry("trailing value", `"version":1`, `"version":1 } true`),
 	)
-	It("enforces optional fields, diagnostic completeness and evidence identity", func() {
+	DescribeTable("rejects invalid result evidence", func(mutate func(*AppResult)) {
 		p, err := SealPlan(samplePlan())
 		Expect(err).NotTo(HaveOccurred())
 		r := sampleResult(p)
-		empty := " "
-		r.AppImages = []Image{{Declared: "app", Resolved: &empty}}
+		mutate(&r)
 		Expect(r.Validate()).NotTo(Succeed())
-		r.AppImages = []Image{}
-		r.Fixtures = []Fixture{{Name: "db", Images: nil}}
-		Expect(r.Validate()).NotTo(Succeed())
-		r.Fixtures = []Fixture{}
-		r.Job = Outcome{Status: StatusFailed, Diagnostics: []Diagnostic{}}
-		Expect(r.Validate()).NotTo(Succeed())
-		r.Job = passed()
-		r.Diagnostics = []Diagnostic{{Kind: "unknown", Message: "x"}}
-		Expect(r.Validate()).NotTo(Succeed())
-		r.Diagnostics = []Diagnostic{}
-		r.Candidate.Revision = "other"
+	},
+		Entry("blank resolved image", func(r *AppResult) { v := " "; r.AppImages = []Image{{Declared: "app", Resolved: &v}} }),
+		Entry("null fixture images", func(r *AppResult) { r.Fixtures = []Fixture{{Name: "db", Images: nil}} }),
+		Entry("failed job without diagnostic", func(r *AppResult) { r.Job = Outcome{Status: StatusFailed, Diagnostics: []Diagnostic{}} }),
+		Entry("unknown diagnostic", func(r *AppResult) { r.Diagnostics = []Diagnostic{{Kind: "unknown", Message: "x"}} }),
+	)
+	DescribeTable("rejects result identity mismatch", func(mutate func(*AppResult)) {
+		p, err := SealPlan(samplePlan())
+		Expect(err).NotTo(HaveOccurred())
+		r := sampleResult(p)
+		mutate(&r)
 		Expect(BindResult(p, r)).NotTo(Succeed())
-		r.Candidate = p.Candidate
-		r.PlanID = "sha256:" + strings.Repeat("0", 64)
-		Expect(BindResult(p, r)).NotTo(Succeed())
-	})
+	}, Entry("candidate", func(r *AppResult) { r.Candidate.Revision = "other" }), Entry("plan ID", func(r *AppResult) { r.PlanID = "sha256:" + strings.Repeat("0", 64) }))
 	It("enforces manual selection and local invocation rules", func() {
 		p := samplePlan()
 		app := "alpha"
@@ -337,4 +334,158 @@ var _ = Describe("evidence integrity", func() {
 		p.Prerequisites.Inventory.Status = "bad"
 		Expect(p.Validate()).To(MatchError(ContainSubstring("prerequisites.discovery")))
 	})
+})
+
+var _ = Describe("strict string and optional evidence", func() {
+	DescribeTable("rejects malformed surrogate escapes", func(escape string, key bool) {
+		p, err := SealPlan(samplePlan())
+		Expect(err).NotTo(HaveOccurred())
+		b, err := EncodePlan(p)
+		Expect(err).NotTo(HaveOccurred())
+		old := `"revision":"revision"`
+		replacement := `"revision":"` + escape + `"`
+		if key {
+			old = `"revision"`
+			replacement = `"` + escape + `"`
+		}
+		_, err = DecodePlan(bytes.Replace(b, []byte(old), []byte(replacement), 1))
+		Expect(err).To(HaveOccurred())
+	},
+		Entry("high in value", `\ud800`, false), Entry("low in value", `\udc00`, false), Entry("reversed in value", `\udc00\ud800`, false), Entry("high followed by ordinary escape", `\ud800\n`, false), Entry("high in key", `\ud800`, true), Entry("low in key", `\udc00`, true), Entry("reversed in key", `\udc00\ud800`, true))
+	DescribeTable("accepts valid Unicode escapes and literal backslashes", func(wire, want string) {
+		p, err := SealPlan(samplePlan())
+		Expect(err).NotTo(HaveOccurred())
+		r := sampleResult(p)
+		r.Processes = []Process{{Argv: []string{}, Stdout: "placeholder"}}
+		b, err := EncodeResult(r)
+		Expect(err).NotTo(HaveOccurred())
+		b = bytes.Replace(b, []byte(`"placeholder"`), []byte(`"`+wire+`"`), 1)
+		got, err := DecodeResult(b)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.Processes[0].Stdout).To(Equal(want))
+	}, Entry("surrogate pair", `\ud83d\ude00`, "😀"), Entry("escaped backslash", `\\ud800`, `\ud800`), Entry("ordinary Unicode", "雪", "雪"))
+	It("accepts a valid pair and literal escape in object keys before unknown-field validation", func() { Expect(checkSurrogates([]byte(`{"\ud83d\ude00":1,"\\ud800":2}`))).To(Succeed()) })
+	DescribeTable("rejects malformed UTF-8 in optional or nested strings", func(mutate func(*Plan, *AppResult)) {
+		p, err := SealPlan(samplePlan())
+		Expect(err).NotTo(HaveOccurred())
+		r := sampleResult(p)
+		mutate(&p, &r)
+		if p.Validate() != nil {
+			Expect(VerifyPlan(p)).NotTo(Succeed())
+		} else {
+			Expect(r.Validate()).NotTo(Succeed())
+		}
+	}, Entry("diagnostic details", func(_ *Plan, r *AppResult) {
+		v := "\xff"
+		r.Diagnostics = []Diagnostic{{Kind: DiagnosticOther, Message: "x", Details: &v}}
+	}), Entry("base revision", func(p *Plan, _ *AppResult) { v := "\xff"; p.Selection.BaseRevision = &v }), Entry("head revision", func(p *Plan, _ *AppResult) { v := "\xff"; p.Selection.HeadRevision = &v }), Entry("fixture image", func(_ *Plan, r *AppResult) { r.Fixtures = []Fixture{{Name: "db", Images: []Image{{Declared: "\xff"}}}} }))
+	It("identifies a nested diagnostic field", func() {
+		p, err := SealPlan(samplePlan())
+		Expect(err).NotTo(HaveOccurred())
+		r := sampleResult(p)
+		r.Scenarios = []Scenario{{Name: "x", App: r.App, Status: StatusPassed, Diagnostics: []Diagnostic{{Kind: DiagnosticOther}}}}
+		Expect(r.Validate()).To(MatchError(ContainSubstring("scenarios[0].diagnostics[0].message")))
+	})
+	It("identifies a nested fixture image field", func() {
+		p, err := SealPlan(samplePlan())
+		Expect(err).NotTo(HaveOccurred())
+		r := sampleResult(p)
+		r.Fixtures = []Fixture{{Name: "db", Images: []Image{{Declared: ""}}}}
+		Expect(r.Validate()).To(MatchError(ContainSubstring("fixtures[0].images[0].declared")))
+	})
+	It("reports the same first malformed field consistently", func() {
+		p, err := SealPlan(samplePlan())
+		Expect(err).NotTo(HaveOccurred())
+		b, err := EncodePlan(p)
+		Expect(err).NotTo(HaveOccurred())
+		b = bytes.Replace(b, []byte(`"revision":"revision"`), []byte(`"revision":null,"aaa":0,"zzz":0`), 1)
+		_, err = DecodePlan(b)
+		Expect(err).To(HaveOccurred())
+		first := err.Error()
+		for i := 0; i < 25; i++ {
+			_, err = DecodePlan(b)
+			Expect(err.Error()).To(Equal(first))
+		}
+		Expect(first).To(ContainSubstring("aaa"))
+	})
+	DescribeTable("rejects incomplete or null optional evidence", func(old, replacement string) {
+		p, err := SealPlan(samplePlan())
+		Expect(err).NotTo(HaveOccurred())
+		r := sampleResult(p)
+		r.Processes = []Process{{Argv: []string{}, Stdout: "", Stderr: ""}}
+		r.AppImages = []Image{{Declared: "app"}}
+		b, err := EncodeResult(r)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = DecodeResult(bytes.Replace(b, []byte(old), []byte(replacement), 1))
+		Expect(err).To(HaveOccurred())
+	},
+		Entry("null provenance", `"platform":`, `"provenance":null,"platform":`), Entry("null build", `"platform":`, `"provenance":{"build":null},"platform":`), Entry("incomplete build", `"platform":`, `"provenance":{"build":{}},"platform":`), Entry("incomplete generation", `"platform":`, `"provenance":{"generation":{"commit":"cccccccccccccccccccccccccccccccccccccccc"}},"platform":`), Entry("null resolved", `"declared":"app"`, `"declared":"app","resolved":null`), Entry("null exit code", `"stdout":""`, `"exit_code":null,"stdout":""`))
+	DescribeTable("retains populated exit codes", func(code int) {
+		p, err := SealPlan(samplePlan())
+		Expect(err).NotTo(HaveOccurred())
+		r := sampleResult(p)
+		r.Processes = []Process{{Argv: []string{}, ExitCode: &code}}
+		b, err := EncodeResult(r)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(b)).To(ContainSubstring(fmt.Sprintf(`"exit_code":%d`, code)))
+		got, err := DecodeResult(b)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.Processes[0].ExitCode).NotTo(BeNil())
+		Expect(*got.Processes[0].ExitCode).To(Equal(code))
+	}, Entry("zero", 0), Entry("nonzero", 7))
+	It("matches independently calculated escaping and optional selection wire bytes", func() {
+		p := samplePlan()
+		p.Selection.Reason = "<tag> & \"quote\"\n雪"
+		base, head := "base<", "head\t雪"
+		p.Selection.BaseRevision = &base
+		p.Selection.HeadRevision = &head
+		sealed, err := SealPlan(p)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(sealed.PlanID).To(Equal("sha256:ff8978a88686ff7213327e09d0b39294b8633954f64a262ca23eb5e31678e0ca"))
+		b, err := EncodePlan(sealed)
+		Expect(err).NotTo(HaveOccurred())
+		const golden = `{"version":1,"invocation":{"kind":"ci","run_id":"run","attempt":1},"candidate":{"revision":"revision","content_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"selection":{"kind":"all","reason":"\u003ctag\u003e \u0026 \"quote\"\n雪","base_revision":"base\u003c","head_revision":"head\t雪"},"selected_apps":["alpha"],"prerequisites":{"discovery":{"status":"passed","diagnostics":[]},"inventory":{"status":"passed","diagnostics":[]},"validation":{"status":"passed","diagnostics":[]},"compilation":{"status":"passed","diagnostics":[]},"build":{"status":"passed","diagnostics":[]}},"plan_id":"sha256:ff8978a88686ff7213327e09d0b39294b8633954f64a262ca23eb5e31678e0ca"}`
+		Expect(string(b)).To(Equal(golden))
+	})
+})
+
+var _ = Describe("optional plan fields and Unicode keys", func() {
+	DescribeTable("rejects null optional selection fields", func(field string) {
+		p, err := SealPlan(samplePlan())
+		Expect(err).NotTo(HaveOccurred())
+		b, err := EncodePlan(p)
+		Expect(err).NotTo(HaveOccurred())
+		b = bytes.Replace(b, []byte(`"reason":"all"`), []byte(`"reason":"all","`+field+`":null`), 1)
+		_, err = DecodePlan(b)
+		Expect(err).To(HaveOccurred())
+	}, Entry("base revision", "base_revision"), Entry("head revision", "head_revision"), Entry("requested app", "requested_app"))
+	DescribeTable("accepts well-formed Unicode keys before rejecting unknown fields", func(key string) {
+		p, err := SealPlan(samplePlan())
+		Expect(err).NotTo(HaveOccurred())
+		b, err := EncodePlan(p)
+		Expect(err).NotTo(HaveOccurred())
+		b = bytes.Replace(b, []byte(`"version":1`), []byte(`"version":1,"`+key+`":1`), 1)
+		_, err = DecodePlan(b)
+		Expect(err).To(MatchError(ContainSubstring("unknown field")))
+	}, Entry("paired surrogates", `\ud83d\ude00`), Entry("literal escape", `\\ud800`))
+})
+
+var _ = Describe("surrogates in captured process output", func() {
+	DescribeTable("rejects malformed surrogate escapes before normalization", func(escape, expected string) {
+		p, err := SealPlan(samplePlan())
+		Expect(err).NotTo(HaveOccurred())
+		r := sampleResult(p)
+		r.Processes = []Process{{Argv: []string{}, Stdout: "placeholder"}}
+		b, err := EncodeResult(r)
+		Expect(err).NotTo(HaveOccurred())
+		b = bytes.Replace(b, []byte(`"placeholder"`), []byte(`"`+escape+`"`), 1)
+		_, err = DecodeResult(b)
+		Expect(err).To(MatchError(ContainSubstring(expected)))
+	},
+		Entry("unpaired high surrogate", `\ud800`, "unpaired high surrogate"),
+		Entry("unpaired low surrogate", `\udc00`, "unpaired low surrogate"),
+		Entry("reversed pair", `\udc00\ud800`, "unpaired low surrogate"),
+		Entry("high followed by non-low surrogate", `\ud800\ud800`, "unpaired high surrogate"),
+		Entry("high followed by non-surrogate escape", `\ud800\u0041`, "unpaired high surrogate"),
+	)
 })

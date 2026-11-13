@@ -182,9 +182,12 @@ func diagnostics(ds []Diagnostic) error {
 	if ds == nil {
 		return fmt.Errorf("diagnostics must be an array")
 	}
-	for _, d := range ds {
-		if !oneOf(d.Kind, DiagnosticSelection, DiagnosticInventory, DiagnosticValidation, DiagnosticCompilation, DiagnosticBuild, DiagnosticPull, DiagnosticFixtureBuild, DiagnosticReadiness, DiagnosticAssertion, DiagnosticCleanup, DiagnosticExecution, DiagnosticCancellation, DiagnosticOther) || !nonempty(d.Message) {
-			return fmt.Errorf("invalid diagnostic")
+	for index, d := range ds {
+		if !oneOf(d.Kind, DiagnosticSelection, DiagnosticInventory, DiagnosticValidation, DiagnosticCompilation, DiagnosticBuild, DiagnosticPull, DiagnosticFixtureBuild, DiagnosticReadiness, DiagnosticAssertion, DiagnosticCleanup, DiagnosticExecution, DiagnosticCancellation, DiagnosticOther) {
+			return fmt.Errorf("diagnostics[%d].kind is invalid", index)
+		}
+		if !nonempty(d.Message) {
+			return fmt.Errorf("diagnostics[%d].message is empty", index)
 		}
 	}
 	return nil
@@ -289,9 +292,12 @@ func images(is []Image) error {
 	if is == nil {
 		return fmt.Errorf("images must be an array")
 	}
-	for _, i := range is {
-		if !nonempty(i.Declared) || (i.Resolved != nil && !nonempty(*i.Resolved)) {
-			return fmt.Errorf("invalid image")
+	for index, i := range is {
+		if !nonempty(i.Declared) {
+			return fmt.Errorf("images[%d].declared is empty", index)
+		}
+		if i.Resolved != nil && !nonempty(*i.Resolved) {
+			return fmt.Errorf("images[%d].resolved is empty", index)
 		}
 	}
 	return nil
@@ -327,12 +333,12 @@ func (r AppResult) Validate() error {
 	if r.Scenarios == nil || r.Processes == nil || r.Fixtures == nil {
 		return fmt.Errorf("result arrays must not be null")
 	}
-	for _, s := range r.Scenarios {
+	for index, s := range r.Scenarios {
 		if !nonempty(s.Name) || s.App != r.App || !oneOf(s.Status, StatusPassed, StatusFailed, StatusCancelled, StatusSkipped, StatusPending, StatusFocused) {
 			return fmt.Errorf("invalid scenario")
 		}
 		if err := diagnostics(s.Diagnostics); err != nil {
-			return err
+			return fmt.Errorf("scenarios[%d].%w", index, err)
 		}
 		if s.Status != StatusPassed && len(s.Diagnostics) == 0 {
 			return fmt.Errorf("non-passed scenario requires diagnostics")
@@ -343,16 +349,16 @@ func (r AppResult) Validate() error {
 			return fmt.Errorf("process argv must be an array")
 		}
 	}
-	for _, f := range r.Fixtures {
+	for index, f := range r.Fixtures {
 		if !nonempty(f.Name) {
 			return fmt.Errorf("invalid fixture name")
 		}
 		if err := images(f.Images); err != nil {
-			return fmt.Errorf("fixture %s: %w", f.Name, err)
+			return fmt.Errorf("fixtures[%d].%w", index, err)
 		}
 	}
 	if err := images(r.AppImages); err != nil {
-		return err
+		return fmt.Errorf("app_%w", err)
 	}
 	if p := r.Provenance; p != nil {
 		if p.Build == nil && p.Generation == nil {
