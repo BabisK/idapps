@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -82,7 +84,13 @@ func checkShape(raw json.RawMessage, t reflect.Type, path string) error {
 				return fmt.Errorf("%s.%s is required", path, name)
 			}
 		}
-		for name, v := range object {
+		names := make([]string, 0, len(object))
+		for name := range object {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			v := object[name]
 			f, ok := fields[name]
 			if !ok {
 				return fmt.Errorf("%s: unknown field %q", path, name)
@@ -130,7 +138,59 @@ func checkShape(raw json.RawMessage, t reflect.Type, path string) error {
 	}
 	return nil
 }
+
+// checkSurrogates inspects escapes inside JSON strings before encoding/json can repair them.
+func checkSurrogates(data []byte) error {
+	inString := false
+	for i := 0; i < len(data); i++ {
+		if !inString {
+			if data[i] == '"' {
+				inString = true
+			}
+			continue
+		}
+		if data[i] == '"' {
+			inString = false
+			continue
+		}
+		if data[i] != '\\' {
+			continue
+		}
+		i++
+		if i >= len(data) {
+			break
+		}
+		if data[i] != 'u' {
+			continue
+		}
+		if i+4 >= len(data) {
+			continue
+		}
+		n, err := strconv.ParseUint(string(data[i+1:i+5]), 16, 16)
+		if err != nil {
+			continue
+		}
+		i += 4
+		if n >= 0xdc00 && n <= 0xdfff {
+			return fmt.Errorf("unpaired low surrogate in JSON string")
+		}
+		if n >= 0xd800 && n <= 0xdbff {
+			if i+6 >= len(data) || data[i+1] != '\\' || data[i+2] != 'u' {
+				return fmt.Errorf("unpaired high surrogate in JSON string")
+			}
+			low, err := strconv.ParseUint(string(data[i+3:i+7]), 16, 16)
+			if err != nil || low < 0xdc00 || low > 0xdfff {
+				return fmt.Errorf("unpaired high surrogate in JSON string")
+			}
+			i += 6
+		}
+	}
+	return nil
+}
 func decode(data []byte, out any) error {
+	if err := checkSurrogates(data); err != nil {
+		return err
+	}
 	if !utf8.Valid(data) {
 		return fmt.Errorf("invalid UTF-8 in JSON")
 	}
