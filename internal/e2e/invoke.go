@@ -73,7 +73,8 @@ func (c *Checkout) Invoke(ctx context.Context, opt InvocationOptions) (Process, 
 }
 
 // InvokeSession runs the launcher through the session's private acquisition proxy.
-func (c *Checkout) InvokeSession(ctx context.Context, session *Session, opt InvocationOptions) (Process, []Observation, error) {
+func (c *Checkout) InvokeSession(ctx context.Context, session *Session, opt InvocationOptions) (p Process, observations []Observation, retErr error) {
+	defer func() { retErr = redactInvocationError(retErr, opt.Redact) }()
 	if session == nil || opt.State != session.State {
 		return Process{}, nil, fmt.Errorf("invocation requires the session's isolation")
 	}
@@ -121,9 +122,7 @@ func (c *Checkout) invoke(ctx context.Context, opt InvocationOptions, session *S
 	replacer := strings.NewReplacer(replacements...)
 	clean := func(s string) string { return strings.ToValidUTF8(replacer.Replace(s), "�") }
 	defer func() {
-		if retErr != nil && !errors.Is(retErr, context.Canceled) && !errors.Is(retErr, context.DeadlineExceeded) {
-			retErr = errors.New(clean(retErr.Error()))
-		}
+		retErr = redactInvocationError(retErr, opt.Redact)
 	}()
 	for i := range p.Argv {
 		p.Argv[i] = clean(p.Argv[i])
@@ -163,7 +162,11 @@ func (c *Checkout) invoke(ctx context.Context, opt InvocationOptions, session *S
 		return p, nil, err
 	}
 	defer os.RemoveAll(root)
-	o, host, err := startObserverWithSession(root, opt.State.Endpoint, session)
+	endpoint := opt.State.Endpoint
+	if session != nil {
+		endpoint = session.endpoint
+	}
+	o, host, err := startObserverWithSession(root, endpoint, session)
 	if err != nil {
 		return p, nil, err
 	}
@@ -182,7 +185,13 @@ func (c *Checkout) invoke(ctx context.Context, opt InvocationOptions, session *S
 		}
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
-	var stdout, stderr cappedOutput
+	lookahead := 0
+	for _, secret := range ordered {
+		if len(secret) > lookahead {
+			lookahead = len(secret)
+		}
+	}
+	stdout, stderr := cappedOutput{lookahead: lookahead}, cappedOutput{lookahead: lookahead}
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err = cmd.Run()
@@ -193,8 +202,8 @@ func (c *Checkout) invoke(ctx context.Context, opt InvocationOptions, session *S
 			observations[i].Err = fmt.Errorf("%s", clean(observations[i].Err.Error()))
 		}
 	}
-	p.Stdout = clean(stdout.String())
-	p.Stderr = clean(stderr.String())
+	p.Stdout = stdout.redacted(clean)
+	p.Stderr = stderr.redacted(clean)
 	if cmd.ProcessState != nil {
 		n := cmd.ProcessState.ExitCode()
 		if n >= 0 {
@@ -246,11 +255,15 @@ const streamLimit = 1 << 20
 type cappedOutput struct {
 	buf       bytes.Buffer
 	truncated bool
+	lookahead int
 }
 
 func (c *cappedOutput) Write(p []byte) (int, error) {
 	n := len(p)
-	remaining := streamLimit - c.buf.Len()
+	if c.buf.Len()+len(p) > streamLimit {
+		c.truncated = true
+	}
+	remaining := streamLimit + c.lookahead - c.buf.Len()
 	if remaining > 0 {
 		take := len(p)
 		if take > remaining {
@@ -263,10 +276,32 @@ func (c *cappedOutput) Write(p []byte) (int, error) {
 	}
 	return n, nil
 }
-func (c *cappedOutput) String() string {
-	s := c.buf.String()
+func (c *cappedOutput) redacted(clean func(string) string) string {
+	s := clean(c.buf.String())
+	if len(s) > streamLimit {
+		s = strings.ToValidUTF8(s[:streamLimit], "�")
+	}
 	if c.truncated {
 		s += "\n[output truncated]"
 	}
 	return s
+}
+
+type invocationError struct {
+	message string
+	cause   error
+}
+
+func (e *invocationError) Error() string { return e.message }
+func (e *invocationError) Unwrap() error { return e.cause }
+func redactInvocationError(err error, secrets []string) error {
+	if err == nil {
+		return nil
+	}
+	clean := fixtureRedactor(secrets)
+	text := clean(err.Error())
+	if text == err.Error() {
+		return err
+	}
+	return &invocationError{message: text, cause: err}
 }

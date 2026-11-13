@@ -73,7 +73,7 @@ var _ = Describe("fixture execution", func() {
 			case "/info":
 				infoCount++
 				body = `{"ID":"engine"}`
-				if failure == "engine" && infoCount > 1 {
+				if (failure == "engine" && infoCount > 1) || (failure == "engine before start" && infoCount > 2) {
 					body = `{"ID":"other"}`
 				}
 			case "/images/create":
@@ -220,6 +220,35 @@ var _ = Describe("fixture execution", func() {
 		_, err := session.StartFixture(context.Background(), spec)
 		Expect(err).To(HaveOccurred())
 		Expect(requests).NotTo(ContainElement("POST /containers/create"))
+	})
+	It("refuses to start when the engine changes after container creation", func() {
+		failure = "engine before start"
+		_, err := session.StartFixture(context.Background(), spec)
+		Expect(err).To(HaveOccurred())
+		Expect(session.containers).To(HaveKey("fixture-id"))
+		Expect(requests).NotTo(ContainElement("POST /containers/fixture-id/start"))
+	})
+	DescribeTable("rejects invalid TCP ports before contacting Docker", func(port string) {
+		spec.Port = port
+		_, err := session.StartFixture(context.Background(), spec)
+		Expect(err).To(HaveOccurred())
+		Expect(requests).To(BeEmpty())
+	}, Entry("zero", "0"), Entry("too large", "65536"), Entry("range", "80-81"), Entry("protocol", "80/tcp"), Entry("signed", "+80"), Entry("empty", ""))
+	It("normalizes a numeric port before creating the container", func() {
+		spec.Port = "08080"
+		_, err := session.StartFixture(context.Background(), spec)
+		Expect(err).NotTo(HaveOccurred())
+		host := createBody["HostConfig"].(map[string]any)
+		Expect(host["PortBindings"].(map[string]any)).To(HaveKey("8080/tcp"))
+	})
+	It("rejects an escape directive before contacting Docker", func() {
+		spec.Image = ""
+		spec.BuildInputs = map[string][]byte{"Dockerfile": []byte("# escape = `\nFROM scratch\nCOPY `\n--from=alpine:latest /x /x\n")}
+		sum := sha256.Sum256(spec.BuildInputs["Dockerfile"])
+		spec.Checksums = map[string]string{"Dockerfile": fmt.Sprintf("%x", sum)}
+		_, err := session.StartFixture(context.Background(), spec)
+		Expect(err).To(HaveOccurred())
+		Expect(requests).To(BeEmpty())
 	})
 	It("reports deferred log failures", func() {
 		failure = "logs"

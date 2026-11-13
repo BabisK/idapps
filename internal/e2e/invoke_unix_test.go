@@ -6,6 +6,7 @@ import (
 	"archive/zip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/BabisK/idapps/internal/update"
 	"io"
@@ -346,6 +347,7 @@ var _ = Describe("captured launcher", Ordered, ContinueOnFailure, func() {
 		DeferCleanup(isolated.Close)
 		session, err := NewSession(ctx, isolated)
 		Expect(err).NotTo(HaveOccurred())
+		isolated.Endpoint.Host = "unix:///nonexistent-replacement-engine"
 		_, err = checkout.Activate(ctx, isolated.Paths, "0.0.0")
 		Expect(err).NotTo(HaveOccurred())
 		sentinel := filepath.Join(isolated.Root, "foreign-sentinel")
@@ -577,6 +579,17 @@ var _ = Describe("bounded subprocess safety", func() {
 		Expect(*p.ExitCode).To(Equal(0))
 		Expect(marker).To(BeAnExistingFile())
 	})
+	It("redacts a secret that crosses the output retention boundary", func() {
+		dir := GinkgoT().TempDir()
+		state := newTestIsolation(dir)
+		bin := filepath.Join(dir, "idapps")
+		Expect(os.WriteFile(bin, []byte("#!/bin/sh\nhead -c 1048573 /dev/zero | tr '\\000' x\nprintf private-value\n"), 0700)).To(Succeed())
+		c := Checkout{Binary: bin, temporary: dir}
+		p, _, err := c.Invoke(context.Background(), InvocationOptions{State: state, Dir: dir, Timeout: 5 * time.Second, Redact: []string{"private-value"}})
+		Expect(err).To(HaveOccurred())
+		Expect(p.Stdout).NotTo(ContainSubstring("private"))
+		Expect(p.Stdout).To(HaveSuffix("[output truncated]"))
+	})
 	It("stops descendants on cancellation", func() {
 		dir := GinkgoT().TempDir()
 		state := newTestIsolation(dir)
@@ -641,3 +654,22 @@ func (stallingInfoTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 	<-r.Context().Done()
 	return nil, r.Context().Err()
 }
+
+type secretCancelTransport struct{}
+
+func (secretCancelTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return nil, errors.Join(context.Canceled, errors.New("private-value"))
+}
+
+var _ = Describe("session error redaction", func() {
+	It("redacts joined cancellation errors while retaining their cause", func() {
+		dir := GinkgoT().TempDir()
+		state := newTestIsolation(dir)
+		session := &Session{State: state, EngineID: "engine", client: &http.Client{Transport: secretCancelTransport{}}, drained: make(chan struct{})}
+		c := Checkout{Binary: filepath.Join(dir, "unused"), temporary: dir}
+		_, _, err := c.InvokeSession(context.Background(), session, InvocationOptions{State: state, Dir: dir, Timeout: time.Second, Redact: []string{"private-value"}})
+		Expect(errors.Is(err, context.Canceled)).To(BeTrue())
+		Expect(err.Error()).NotTo(ContainSubstring("private-value"))
+		Expect(err.Error()).To(ContainSubstring("[REDACTED]"))
+	})
+})

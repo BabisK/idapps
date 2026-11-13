@@ -80,6 +80,26 @@ func startObserverWithSession(dir string, endpoint engine.Endpoint, session *Ses
 			}
 			o.mu.Unlock()
 		}
+		if o.session != nil && r.Method == "POST" && (strings.HasSuffix(r.URL.Path, "/containers/create") || strings.HasSuffix(r.URL.Path, "/volumes/create")) {
+			unresolved := true
+			if idx, ok := r.Context().Value(observationKey{}).(int); ok {
+				o.mu.Lock()
+				unresolved = o.observations[idx].ContainerID == ""
+				o.mu.Unlock()
+			}
+			if evidence, ok := r.Context().Value(volumeKey{}).(volumeEvidence); ok {
+				o.session.mu.Lock()
+				_, found := o.session.volumes[evidence.name]
+				o.session.mu.Unlock()
+				unresolved = !found
+			}
+			if unresolved {
+				o.addAcquisitionError(fmt.Errorf("unresolved create acquisition: %w", err))
+			}
+			if strings.Contains(err.Error(), "create response exceeds limit") {
+				o.addAcquisitionError(err)
+			}
+		}
 		http.Error(w, "Docker proxy request failed", http.StatusBadGateway)
 	}
 	proxy.ModifyResponse = func(resp *http.Response) error {
@@ -103,6 +123,9 @@ func startObserverWithSession(dir string, endpoint engine.Endpoint, session *Ses
 			resp.Body = io.NopCloser(bytes.NewReader(captured.body.Bytes()))
 			if !registered {
 				o.addAcquisitionError(fmt.Errorf("unproven volume create response: %v", decodeErr))
+			}
+			if captured.readErr != nil && !registered {
+				o.addAcquisitionError(fmt.Errorf("unresolved volume acquisition: %w", captured.readErr))
 			}
 			return captured.readErr
 		}
@@ -139,6 +162,9 @@ func startObserverWithSession(dir string, endpoint engine.Endpoint, session *Ses
 		resp.Body.Close()
 		resp.Body = io.NopCloser(bytes.NewReader(captured.body.Bytes()))
 		if captured.readErr != nil {
+			if o.session != nil && id == "" {
+				o.addAcquisitionError(fmt.Errorf("unresolved container acquisition: %w", captured.readErr))
+			}
 			o.mu.Lock()
 			o.observations[index].Err = fmt.Errorf("read container create response: %w", captured.readErr)
 			o.mu.Unlock()
@@ -201,8 +227,15 @@ func startObserverWithSession(dir string, endpoint engine.Endpoint, session *Ses
 				return
 			}
 		}
+		if o.session != nil {
+			if err := o.verifyMutation(r); err != nil {
+				o.addAcquisitionError(err)
+				http.Error(w, "unowned Docker mutation", http.StatusForbidden)
+				return
+			}
+		}
 		if o.session != nil && r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/volumes/create") {
-			b, err := io.ReadAll(r.Body)
+			b, err := readCreateRequest(r.Body)
 			var v struct {
 				Name   string            `json:"Name"`
 				Labels map[string]string `json:"Labels"`
@@ -233,7 +266,7 @@ func startObserverWithSession(dir string, endpoint engine.Endpoint, session *Ses
 			index := len(o.observations)
 			o.observations = append(o.observations, Observation{Err: fmt.Errorf("container create pending")})
 			o.mu.Unlock()
-			b, e := io.ReadAll(r.Body)
+			b, e := readCreateRequest(r.Body)
 			var v struct {
 				Image  string            `json:"Image"`
 				Labels map[string]string `json:"Labels"`
@@ -246,6 +279,9 @@ func startObserverWithSession(dir string, endpoint engine.Endpoint, session *Ses
 			}
 			o.mu.Unlock()
 			if e != nil {
+				if o.session != nil {
+					o.addAcquisitionError(fmt.Errorf("container create request: %w", e))
+				}
 				http.Error(w, "read create request", 400)
 				return
 			}
@@ -330,6 +366,22 @@ type responseCapture struct {
 }
 
 func (r *responseCapture) Read(p []byte) (int, error) {
+	remaining := createIOLimit - r.body.Len()
+	if remaining <= 0 {
+		var probe [1]byte
+		n, err := r.source.Read(probe[:])
+		if n > 0 {
+			r.readErr = fmt.Errorf("create response exceeds limit")
+			return 0, r.readErr
+		}
+		if err != nil && err != io.EOF {
+			r.readErr = err
+		}
+		return 0, err
+	}
+	if len(p) > remaining {
+		p = p[:remaining]
+	}
 	n, err := r.source.Read(p)
 	r.body.Write(p[:n])
 	if err != nil && err != io.EOF && r.readErr == nil {
@@ -385,4 +437,84 @@ func observeVolumeResponse(r io.Reader, register func(string, string, map[string
 	}
 	_, err = d.Token()
 	return err
+}
+
+const createIOLimit = 1 << 20
+
+func readCreateRequest(r io.Reader) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, createIOLimit+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > createIOLimit {
+		return nil, fmt.Errorf("create request exceeds limit")
+	}
+	return b, nil
+}
+
+// Mutations of already acquired resources require current identity and ownership.
+func (o *observer) verifyMutation(r *http.Request) error {
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	for i, p := range parts {
+		if p != "containers" && p != "volumes" {
+			continue
+		}
+		if i+1 >= len(parts) {
+			return nil
+		}
+		target, err := url.PathUnescape(parts[i+1])
+		if err != nil {
+			return err
+		}
+		isContainer := p == "containers"
+		if isContainer {
+			if !(r.Method == http.MethodDelete && len(parts) == i+2 || r.Method == http.MethodPost && len(parts) == i+3 && (parts[i+2] == "start" || parts[i+2] == "stop")) {
+				return nil
+			}
+		} else if !(r.Method == http.MethodDelete && len(parts) == i+2) {
+			return nil
+		}
+		if err = o.session.sameEngine(r.Context()); err != nil {
+			return fmt.Errorf("mutation engine identity: %w", err)
+		}
+		if isContainer {
+			var v struct {
+				ID     string `json:"Id"`
+				Config *struct {
+					Labels map[string]string `json:"Labels"`
+				} `json:"Config"`
+			}
+			exists, err := o.session.preflightInspect(r.Context(), "/containers/"+url.PathEscape(target)+"/json", &v)
+			if err != nil {
+				return err
+			}
+			o.session.mu.Lock()
+			owned, ok := o.session.containers[v.ID]
+			o.session.mu.Unlock()
+			if !exists || !ok || v.ID == "" || target != v.ID || (!owned.anonymous && (v.Config == nil || v.Config.Labels["io.idapps.installation"] != o.session.Installation || v.Config.Labels["io.idapps.app"] != owned.app)) {
+				return fmt.Errorf("unowned container mutation")
+			}
+		} else {
+			var v struct {
+				Name      string            `json:"Name"`
+				CreatedAt string            `json:"CreatedAt"`
+				Labels    map[string]string `json:"Labels"`
+			}
+			exists, err := o.session.preflightInspect(r.Context(), "/volumes/"+url.PathEscape(target), &v)
+			if err != nil {
+				return err
+			}
+			o.session.mu.Lock()
+			owned, ok := o.session.volumes[target]
+			o.session.mu.Unlock()
+			if !exists || !ok || v.Name != target || v.CreatedAt != owned.createdAt || v.Labels["io.idapps.installation"] != o.session.Installation || v.Labels["io.idapps.app"] != owned.app {
+				return fmt.Errorf("unowned volume mutation")
+			}
+		}
+		if err = o.session.sameEngine(r.Context()); err != nil {
+			return fmt.Errorf("mutation engine identity: %w", err)
+		}
+		return nil
+	}
+	return nil
 }

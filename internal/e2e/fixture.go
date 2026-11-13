@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"fmt"
-	"github.com/docker/go-connections/nat"
 	"strings"
 
 	"github.com/distribution/reference"
@@ -113,9 +112,14 @@ func (s *Session) StartFixture(ctx context.Context, spec FixtureSpec) (out Fixtu
 	if spec.Name == "" || spec.Timeout <= 0 || spec.Ready == nil {
 		return fail("validation", DiagnosticExecution, fmt.Errorf("name, positive timeout and readiness callback are required"))
 	}
-	if _, err := nat.NewPort("tcp", spec.Port); err != nil {
-		return fail("validation", DiagnosticExecution, fmt.Errorf("invalid TCP port: %w", err))
+	if spec.Port == "" || strings.Trim(spec.Port, "0123456789") != "" {
+		return fail("validation", DiagnosticExecution, fmt.Errorf("a single numeric TCP port is required"))
 	}
+	portNumber, portErr := strconv.Atoi(spec.Port)
+	if portErr != nil || portNumber < 1 || portNumber > 65535 {
+		return fail("validation", DiagnosticExecution, fmt.Errorf("TCP port must be between 1 and 65535"))
+	}
+	spec.Port = strconv.Itoa(portNumber)
 	building := len(spec.BuildInputs) > 0
 	if building {
 		if spec.Image != "" {
@@ -234,6 +238,9 @@ func (s *Session) StartFixture(ctx context.Context, spec FixtureSpec) (out Fixtu
 			retErr = errors.Join(retErr, logErr)
 		}
 	}()
+	if err = s.sameEngine(ctx); err != nil {
+		return fail("start", DiagnosticExecution, err)
+	}
 	resp, err = s.fixtureRequest(ctx, http.MethodPost, "/containers/"+url.PathEscape(createdID)+"/start", nil, "")
 	if err != nil {
 		return fail("start", DiagnosticExecution, err)
@@ -361,8 +368,11 @@ func validateDockerfile(inputs map[string][]byte) error {
 	found := false
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
-		if strings.HasPrefix(strings.ToLower(line), "# syntax=") || strings.HasPrefix(strings.ToLower(line), "#syntax=") {
-			return fmt.Errorf("external Dockerfile frontend is unsupported")
+		if strings.HasPrefix(line, "#") {
+			directive, _, hasValue := strings.Cut(strings.TrimSpace(strings.TrimPrefix(line, "#")), "=")
+			if hasValue && (strings.EqualFold(strings.TrimSpace(directive), "syntax") || strings.EqualFold(strings.TrimSpace(directive), "escape")) {
+				return fmt.Errorf("Dockerfile parser directives are unsupported")
+			}
 		}
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
