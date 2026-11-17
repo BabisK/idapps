@@ -1,17 +1,20 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"golang.org/x/mod/modfile"
 )
@@ -36,9 +39,21 @@ func captureWithBuild(ctx context.Context, root, moduleCache string, build func(
 	if err != nil {
 		return nil, err
 	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
 	moduleCache, err = filepath.Abs(moduleCache)
 	if err != nil {
 		return nil, err
+	}
+	moduleCache, err = filepath.EvalSymlinks(moduleCache)
+	if err != nil {
+		return nil, fmt.Errorf("module cache: %w", err)
+	}
+	info, err := os.Stat(moduleCache)
+	if err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("module cache must be an existing directory")
 	}
 	c := &Checkout{source: root}
 	tmp, err := os.MkdirTemp("", "idapps-e2e-")
@@ -57,9 +72,7 @@ func captureWithBuild(ctx context.Context, root, moduleCache string, build func(
 	}
 	c.Root = filepath.Join(tmp, "source")
 	c.Binary = filepath.Join(tmp, "idapps")
-	rev := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--verify", "HEAD")
-	rev.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + tmp, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
-	out, err := rev.Output()
+	out, err := git(ctx, root, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
 		return c, fmt.Errorf("checkout revision: %w", err)
 	}
@@ -67,12 +80,12 @@ func captureWithBuild(ctx context.Context, root, moduleCache string, build func(
 	if !hex40.MatchString(c.Candidate.Revision) {
 		return c, fmt.Errorf("invalid checkout revision")
 	}
-	hash, err := inventory(root, c.Root)
+	hash, err := inventoryContext(ctx, root, c.Root)
 	if err != nil {
 		return c, fmt.Errorf("capture checkout: %w", err)
 	}
 	c.Candidate.ContentSHA256 = hash
-	modBytes, err := os.ReadFile(filepath.Join(c.Root, "go.mod"))
+	modBytes, err := readFileContext(ctx, filepath.Join(c.Root, "go.mod"))
 	if err != nil {
 		return c, err
 	}
@@ -86,26 +99,28 @@ func captureWithBuild(ctx context.Context, root, moduleCache string, build func(
 	if runtime.Version() != "go"+mod.Go.Version {
 		return c, fmt.Errorf("repository requires Go %s; available toolchain is %s", mod.Go.Version, runtime.Version())
 	}
-	if err = checkReplacements(c.Root); err != nil {
+	if err = checkReplacementsContext(ctx, c.Root); err != nil {
 		return c, err
 	}
 	goExe := filepath.Join(runtime.GOROOT(), "bin", "go")
 	cmd := exec.CommandContext(ctx, goExe, "build", "-mod=readonly", "-buildvcs=false", "-o", c.Binary, ".")
 	cmd.Dir = c.Root
 	cmd.Env = []string{"PATH=" + filepath.Join(runtime.GOROOT(), "bin"), "HOME=" + tmp, "GOENV=off", "GOWORK=off", "GOFLAGS=", "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0", "GOCACHE=" + filepath.Join(tmp, "gocache"), "GOMODCACHE=" + moduleCache, "TMPDIR=" + tmp}
+	configureProcessGroup(cmd)
+	cmd.WaitDelay = time.Second
+	var buildOutput limitedOutput
+	cmd.Stdout, cmd.Stderr = &buildOutput, &buildOutput
 	buildErr := build(cmd)
-	rev = exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--verify", "HEAD")
-	rev.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + tmp, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
-	latest, revErr := rev.Output()
-	original, e1 := inventory(root, "")
-	captured, e2 := inventory(c.Root, "")
+	latest, revErr := git(ctx, root, "rev-parse", "--verify", "HEAD^{commit}")
+	original, e1 := inventoryContext(ctx, root, "")
+	captured, e2 := inventoryContext(ctx, c.Root, "")
 	if revErr != nil || strings.TrimSpace(string(latest)) != c.Candidate.Revision || e1 != nil || e2 != nil || original != hash || captured != hash {
 		return c, fmt.Errorf("checkout changed during capture or build")
 	}
 	if buildErr != nil {
 		return c, fmt.Errorf("build candidate: %w", buildErr)
 	}
-	b, err := os.ReadFile(c.Binary)
+	b, err := readFileContext(ctx, c.Binary)
 	if err != nil {
 		return c, err
 	}
@@ -115,6 +130,10 @@ func captureWithBuild(ctx context.Context, root, moduleCache string, build func(
 }
 
 func inventory(root, dest string) (string, error) {
+	return inventoryContext(context.Background(), root, dest)
+}
+
+func inventoryContext(ctx context.Context, root, dest string) (string, error) {
 	h := sha256.New()
 	frame := func(b []byte) {
 		var n [8]byte
@@ -123,6 +142,9 @@ func inventory(root, dest string) (string, error) {
 		h.Write(b)
 	}
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if e := ctx.Err(); e != nil {
+			return e
+		}
 		if err != nil {
 			return err
 		}
@@ -166,7 +188,7 @@ func inventory(root, dest string) (string, error) {
 			}
 			return nil
 		}
-		b, err := os.ReadFile(p)
+		b, err := readFileContext(ctx, p)
 		if err != nil {
 			return err
 		}
@@ -174,9 +196,22 @@ func inventory(root, dest string) (string, error) {
 		if err != nil || !os.SameFile(info, after) || info.Size() != after.Size() || !info.ModTime().Equal(after.ModTime()) {
 			return fmt.Errorf("entry changed: %q", rel)
 		}
-		frame(b)
+		var size [8]byte
+		binary.BigEndian.PutUint64(size[:], uint64(len(b)))
+		_, _ = h.Write(size[:])
+		for offset := 0; offset < len(b); {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			end := min(offset+32*1024, len(b))
+			_, _ = h.Write(b[offset:end])
+			offset = end
+		}
 		if dest != "" {
-			return os.WriteFile(target, b, 0600|(info.Mode().Perm()&0111))
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return writeFileContext(ctx, target, b, 0600|(info.Mode().Perm()&0111))
 		}
 		return nil
 	})
@@ -186,14 +221,20 @@ func inventory(root, dest string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 func checkReplacements(root string) error {
+	return checkReplacementsContext(context.Background(), root)
+}
+func checkReplacementsContext(ctx context.Context, root string) error {
 	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if e := ctx.Err(); e != nil {
+			return e
+		}
 		if err != nil {
 			return err
 		}
 		if d.IsDir() || d.Name() != "go.mod" {
 			return nil
 		}
-		b, e := os.ReadFile(p)
+		b, e := readFileContext(ctx, p)
 		if e != nil {
 			return e
 		}
@@ -216,4 +257,55 @@ func checkReplacements(root string) error {
 		}
 		return nil
 	})
+}
+
+// Cancellation is checked between reads; a blocked filesystem call cannot be interrupted here.
+func readFileContext(ctx context.Context, path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var b bytes.Buffer
+	buf := make([]byte, 32*1024)
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		n, err := f.Read(buf)
+		if n > 0 {
+			_, _ = b.Write(buf[:n])
+		}
+		if err == io.EOF {
+			return b.Bytes(), nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
+func writeFileContext(ctx context.Context, path string, data []byte, mode os.FileMode) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	for len(data) > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, err := f.Write(data[:min(len(data), 32*1024)])
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+		data = data[n:]
+	}
+	return f.Close()
 }

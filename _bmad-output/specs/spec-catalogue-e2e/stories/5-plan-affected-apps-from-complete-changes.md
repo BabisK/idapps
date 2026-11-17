@@ -2,12 +2,20 @@
 title: 'Plan affected apps from complete changes'
 type: 'feature'
 created: '2026-11-17'
-status: 'ready-for-dev'
+status: 'done'
+baseline_revision: '32169628c4d94cec21aff1cb63888c2c9fde944e'
 review_loop_iteration: 0
-followup_review_recommended: false
+followup_review_recommended: true
 context: []
 warnings: [oversized]
-deferred: []
+deferred:
+  - summary: >-
+      Compiler build diagnostics remain intentionally sanitized and omit useful detail.
+    evidence: |-
+      Pre-existing story 2 behavior returns the build phase and exit status while withholding compiler text that may contain source literals. Existing tests enforce that boundary. A safe richer diagnostic interface needs a separate explicit redaction design; story 5 does not regress the prior error behavior.
+    location: >-
+      internal/e2e/candidate.go:122
+    severity: low
 ---
 
 <intent-contract>
@@ -71,6 +79,32 @@ deferred: []
 
 ## Review Triage Log
 
+### 2026-11-17 — Review pass
+- verdicts: 21 findings — high 0, medium 15, low 3, false 3, maybe-false 0
+- findings:
+  - `[medium]` `[patch]` B1 — Git index flags hide captured local bytes — Verified with an actual temporary repository: assume-unchanged yields empty status after a tracked edit. Skip-worktree is the same unsupported cleanliness evidence. Refuse affected selection when these flags hide tracked inputs. Applied: The adapter refuses hidden index flags, compares raw tracked blobs and modes to index evidence, and checks status with explicit mode tracking; regressions cover hidden flags, mode and normalization.
+  - `[medium]` `[patch]` B2 — Local clean filters execute during status — Verified an actual configured clean-filter sentinel runs during git status. Reject configured external filter evidence before status so offline planning cannot invoke it or normalize hidden local bytes. Applied: Effective included configuration is inspected before status; repository and worktree filter sentinels remain untouched.
+  - `[medium]` `[patch]` B3 — Filesystem traversal ignores the overall deadline — Capture/final inventories and the directory walk contain no context checks and can continue after the caller deadline. Add cooperative cancellation to these private traversals, retaining bounded subprocess behavior; do not promise interruption of arbitrary blocked kernel I/O. Applied: Private capture, replacement, coverage-layout, final inventory and Git-directory traversals check cancellation; file reads, hashing and copies cooperate between bounded chunks.
+  - `[low]` `[defer]` B4 — Compiler diagnostics are not exposed — The build error intentionally remained sanitized in story 2; existing tests forbid returning source-literal secrets. This is a pre-existing diagnostic usability limitation, not a regression from the new bounded buffer. A safe richer diagnostic interface needs a separate explicit redaction design.
+  - `[medium]` `[patch]` B5 — Coverage resolves a different Go executable — Capture uses runtime.GOROOT/bin/go but coverage invokes go from PATH. The new integrated prerequisite claim exposes this mismatch. Resolve the same pinned executable for suite compilation and test hostile PATH routing without relying on another installed toolchain. Applied: Coverage uses runtime.GOROOT/bin/go; a hostile PATH regression succeeds without invoking its compiler.
+  - `[medium]` `[patch]` B6 — Event selections lack integrated sealed-plan regressions — The code composes independently tested helpers but the public planner only tests manual/empty success. Add actual PR/shared/local/unavailable event plans and verify their sealed selection basis and exact sets. Applied: Real conforming planner cases now verify scoped PR unions, shared all, fallback and dynamic membership with verified seals.
+  - `[low]` `[patch]` B7 — Rename/copy scores accept out-of-range digits — The private parser accepts R101/C999999 as complete evidence. Add a direct numeric-range correction and independent malformed-score cases. Applied: The parser enforces scores in 0..100; R101 and C999999 have independent failures.
+  - `[medium]` `[patch]` V1 — Explicit coverage cache is indistinguishable in tests — Pre-verified gap: every planning fixture supplies the ambient module cache. Add a successful plan with the populated explicit cache and a different empty ambient cache. Applied: A successful public planner case supplies a populated explicit cache with a different empty ambient cache.
+  - `[medium]` `[patch]` V2 — Captured inputs can mutate after discovery without a guard regression — Pre-verified gap: existing planning drift mutates only source; earlier capture tests run before this guard. Mutate the captured tree after real discovery and require an error with Plan{}. Applied: A separate case mutates the captured tree after real discovery and requires Plan{} with an error.
+  - `[medium]` `[patch]` V3 — Empty status misses index-hidden local changes — Verified duplicate of B1; final inventory compares source against its already-edited capture, so it does not establish equality to HEAD. Applied: Resolved by the shared hidden-index and raw-byte correction.
+  - `[medium]` `[patch]` E1 — Index flags and disabled mode tracking hide changes — Same cleanliness root cause as B1, with core.fileMode=false as an additional verified path: Git status can ignore captured executable-mode changes. Make mode evidence explicit and conservative alongside the index-flag correction. Applied: The shared correction checks raw bytes/modes and forces mode tracking, including core.fileMode=false.
+  - `[medium]` `[patch]` E2 — Legacy grafts rewrite merge-base ancestry — Verified an actual .git/info/grafts file changes merge-base even with GIT_NO_REPLACE_OBJECTS=1; setting GIT_GRAFT_FILE to the null device restores real ancestry. Add that environment override and regression. Applied: GIT_GRAFT_FILE uses the null device, with an actual legacy-graft ancestry regression.
+  - `[false]` `[reject]` I1 — Actual CI event delivery is not wired — The resolved story is the planner capability under the approved pipe stages; workflow event/artifact/job wiring is assigned to story 29 and downstream runner consumption to story 6. The command accepts explicit event revisions without claiming operational CI delivery.
+  - `[medium]` `[patch]` I2 — Real app byte changes are not exercised through planning — The path-only tests cannot establish descriptor-format/field edits reach an integrated plan. Add representative real valid descriptor edits and scoped sealed plans, with a cheap actual Git table for independent field/format categories; no JSON-key filtering enters implementation. Applied: An integrated valid descriptor format edit reaches a sealed PR union; independent actual Git comparisons cover format, environment, image-tag and digest edits.
+  - `[medium]` `[patch]` I3 — Integrated dynamic/event sets are under-tested — Verified overlap with B6/I2: integrated tests lack PR unions, new/renamed/deleted identity and conservative fallback results. Extend the synthetic conforming planner cases with successful dynamic membership and exact sealed sets. Applied: The integrated suite verifies new, renamed and deleted app inventories, exact unions and fallback results without selector edits.
+  - `[false]` `[reject]` I4 — Current real catalogue cannot produce a successful plan — The actual command correctly emits no plan and identifies exactly all 22 missing suites. Later suite stories intentionally supply them; no passing current coverage or runtime/CI claim is made.
+  - `[false]` `[reject]` I5 — Deleted app identities are omitted — The original story and ci-contract explicitly select surviving current apps and forbid executing absent ones. Valid deletion may therefore yield an explicitly validated empty selection.
+  - `[medium]` `[patch]` I6 — Copy detection selects an unchanged source app — The actual copy regression currently expects both apps even though only the destination changed. Complete endpoint byte comparison requires destination-only scope. Stop requesting copy detection so copies are additions; retain both old/new rename paths and NUL parser safety. Applied: Copy detection flags were removed; actual copies are additions selecting only the destination, while real rename pairs remain covered.
+  - `[medium]` `[patch]` R1 — The documentation exemption includes executable code — Root inspection confirms docs/helper.go and any other docs executable/fixture input select empty. Exempt known documentation file types only; unknown non-document inputs must select all, while app-owned paths still take precedence. Applied: Only known documentation extensions are exempted below docs; executable/unclassified docs inputs select all, including an integrated two-app case.
+  - `[medium]` `[patch]` R2 — Worktree filter configuration bypasses the new guard — Root reproduced unchanged tracked bytes plus an mtime update invoking a filter defined in config.worktree while --local omitted it. The guard now reads effective included configuration under the sanitized environment, and an independent committed-input sentinel case requires fallback without execution. Shares B2's effective-filter guard root cause. Applied: The --local restriction was removed and the worktree-filter sentinel regression passes.
+  - `[low]` `[patch]` R3 — Windows cannot establish a Unix executable-mode test state — Local Go os/file.go:636 and syscall Windows Chmod show only the owner-write bit is used. The new test would fail without exercising a real execute-bit change. Skip that unsupported setup specifically on Windows and retain all other Git cases and Linux assertions. Applied: Only the unsupported Windows execute-bit setup is skipped; the Linux assertion and other Git cases remain active.
+
+
 ## Design Notes
 
 Prefer conservative fallback over elaborate dependency/diff reconstruction. Known unrelated documentation may include root README/CHANGELOG/LICENSE, `docs/` and planning Markdown under `_bmad-output/`; unknown non-document paths select all. An app's own README or fixture documentation remains an app-owned change. Catalogue root metadata/schema and unknown shared e2e paths are shared inputs. No broad Markdown exemption may hide app-owned files or executable shared code.
@@ -90,14 +124,83 @@ The integrated success path may use all-passed prerequisites because it emits no
 
 ## Auto Run Result
 
-Status: ready-for-dev
+Status: done
 Branch: `feat/catalogue-e2e`
+Implementation baseline: `32169628c4d94cec21aff1cb63888c2c9fde944e`
+Checkpoint: Story 5 has no spec or done checkpoint. Continue the recommended
+follow-up review automatically; story 6's specification is the next approval stop.
 
-Planning investigation used Terra at medium effort; readiness review used Sol at
-medium effort and reported no concrete blocking gaps before its session ended
-with a usage-limit error. The orchestrator independently re-read the on-disk spec
-and workflow readiness standard: paths/actions, dependency ordering, observable
-CLI acceptance, prerequisite failure behavior and candidate consistency are
-complete and coherent. No story 5 source changes or Docker activity occurred.
-Story 5 has no spec checkpoint; proceed to implementation after committing this
-documentation artifact.
+Implemented a reusable exact-owner selector, complete bounded Git comparisons,
+full candidate capture/build/coverage composition and an offline sealed-plan
+command. PRs use the unique merge-base; pushes use both endpoint trees. Manual
+scope remains explicit; shared/uncertain inputs select all, valid deletion/docs
+may select none, and any prerequisite failure emits no plan. The plan retains
+actual captured content and invocation identity and uses the existing v1 seal.
+No Docker or production launcher behavior was added or changed.
+
+Files changed:
+- [selection.go](../../../../internal/e2e/selection.go) — sorted exact app ownership, manual modes, conservative fallback and documentation policy.
+- [selection_git.go](../../../../internal/e2e/selection_git.go) — sanitized bounded Git adapter, complete NUL diffs, raw tracked/index evidence and ancestry safeguards.
+- [planning.go](../../../../internal/e2e/planning.go) — captured-root prerequisites, post-discovery coherence checks and sealed plan production.
+- [candidate.go](../../../../internal/e2e/candidate.go) — canonical paths, bounded build/Git processes and cooperative traversal/read/hash/copy cancellation.
+- [coverage.go](../../../../internal/e2e/coverage.go) — explicit module cache and the pinned absolute Go compiler, preserving public coverage API.
+- Adjacent [selection tests](../../../../internal/e2e/selection_test.go), [Git tests](../../../../internal/e2e/selection_git_test.go), [planning tests](../../../../internal/e2e/planning_test.go), [candidate tests](../../../../internal/e2e/candidate_test.go) and [coverage tests](../../../../internal/e2e/coverage_test.go) — independent offline behavior evidence.
+- [command](../../../../tools/catalogue-plan/main.go) and [command test](../../../../tools/catalogue-plan/main_test.go) — strict flags, fresh local/CI identity and JSON-only success boundary; successful actual command execution is also covered by planning tests.
+- [contributor guide](../../../../docs/catalogue-e2e.md) and this specification — planning commands, scope limits and review evidence.
+
+Investigation, implementation and fixes used Terra at medium effort. Readiness and
+all four implementation review layers used Sol at medium effort; the orchestrator
+was unchanged. Readiness reported no blockers before its session ended with a
+usage-limit error; the orchestrator independently verified readiness. All four
+implementation reviewers completed. Three launched first, and the fourth launched
+when capacity opened before triage. No layer was skipped; the source/doc reviewer
+diff excluded this narrative and the edge layer alone received claims.
+
+Review: all 21 findings are individually recorded above: high 0, medium 15, low 3,
+false 3. Seventeen patch rows resolve through 12 root-cause groups (medium 10,
+low 2). One low pre-existing compiler-diagnostic limitation is deferred in the
+single frontmatter list: richer output must preserve the tested source-literal
+secrecy boundary. Three rejected findings concerned later event/job wiring,
+intentional staged real-suite delivery and explicitly absent deleted identities.
+No intent gap or spec repair loop was required; the intent contract is unchanged.
+
+Follow-up review recommendation: **true**. Patched groups: high 0, medium 10,
+low 2. Specific remaining independent-review risk: the raw tracked-byte/index,
+effective filter/configuration and ancestry guards, plus cooperative traversal
+cancellation, were added after the first reviews. Regression and full checks pass,
+but those patched forms have not yet received a fresh independent review.
+
+Final verification:
+- `go test -count=1 ./internal/e2e` with Ginkgo JSON — **329 passed, zero skips**.
+- `go test -count=1 ./tools/catalogue-plan` with separate JSON — **1 passed, zero skips**.
+- `go test -count=1 ./tools/catalogue-coverage` — passed.
+- `go test ./...` — passed, default tests remain offline.
+- `go test -race -count=1 ./internal/e2e ./tools/catalogue-plan` — passed.
+- `go run ./tools/catalogue-compat` — descriptors and cross-app resources valid.
+- Actual `catalogue-plan -event manual-all` against this checkout — expected nonzero,
+  exactly **22 missing suites**, empty stdout; no fabricated plan or runtime claim.
+- `GOOS=windows GOARCH=amd64 go test -c -o /tmp/idapps-story5-final-windows.test.exe ./internal/e2e` — passed; compilation is not Windows runtime acceptance.
+- `git diff --check` — passed. Root read the complete initial diff and every patch,
+  including the effective worktree-filter fix and platform test boundary.
+
+Matrix audit against passing reports:
+
+| Row | Passing behavior evidence |
+| --- | --- |
+| PR/push comparisons | Divergent multi-commit histories, unique/ambiguous merge bases, before/after trees and integrated sealed PR union. |
+| App-owned changes | Descriptor format/environment/tag/digest comparisons; owner-only fixture/suite paths; actual rename and destination-only copy. |
+| Deletion/dynamic membership | Real conforming planner cases for new, renamed and removed apps; absent identity omitted only with complete current coverage. |
+| Shared/unrelated docs | Integrated two-app shared selection; docs-only sealed empty plan; executable docs inputs select all. |
+| Manual requests | Exact app and all via public planner/actual command; unknown and contradictory requests fail. |
+| Candidate coherence | Staged/untracked/ignored, index-hidden, mode and normalization evidence; separate source/captured post-discovery drift failures. |
+| Prerequisite/process failure | No-plan build/coverage failure; malformed diff/score and unavailable/shallow revisions; cancellation and bounded subprocess guards. |
+| Fresh identity | Consecutive actual command plans retain candidate identity and have distinct local nonces/seals; existing CI-attempt binding contract tests also pass. |
+
+Residual limits: actual app suites remain intentionally missing. No real Docker,
+CI artifact/job integration or branch-rule acceptance is claimed. Filesystem
+cancellation is cooperative between operations/chunks and cannot interrupt an
+arbitrary blocked kernel call. Linux process-group behavior remains the initial
+verified target; non-Linux descendant termination is not established. Unix execute
+bits cannot be created by Windows os.Chmod, so only that test setup skips there;
+all 329 Linux cases ran. Git evidence supports the existing canonical 40-hex commit
+contract and falls back conservatively on unsupported/incomplete evidence.
