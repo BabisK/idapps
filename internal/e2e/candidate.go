@@ -112,20 +112,28 @@ func captureWithBuild(ctx context.Context, root, moduleCache string, build func(
 	cmd.Stdout, cmd.Stderr = &buildOutput, &buildOutput
 	buildErr := build(cmd)
 	latest, revErr := git(ctx, root, "rev-parse", "--verify", "HEAD^{commit}")
+	if revErr != nil {
+		return c, fmt.Errorf("inspect checkout revision: %w", revErr)
+	}
 	original, e1 := inventoryContext(ctx, root, "")
+	if e1 != nil {
+		return c, fmt.Errorf("inspect source after build: %w", e1)
+	}
 	captured, e2 := inventoryContext(ctx, c.Root, "")
-	if revErr != nil || strings.TrimSpace(string(latest)) != c.Candidate.Revision || e1 != nil || e2 != nil || original != hash || captured != hash {
+	if e2 != nil {
+		return c, fmt.Errorf("inspect capture after build: %w", e2)
+	}
+	if strings.TrimSpace(string(latest)) != c.Candidate.Revision || original != hash || captured != hash {
 		return c, fmt.Errorf("checkout changed during capture or build")
 	}
 	if buildErr != nil {
 		return c, fmt.Errorf("build candidate: %w", buildErr)
 	}
-	b, err := readFileContext(ctx, c.Binary)
-	if err != nil {
+	h := sha256.New()
+	if _, err := streamFileContext(ctx, c.Binary, h); err != nil {
 		return c, err
 	}
-	sum := sha256.Sum256(b)
-	c.Build = &BuildProvenance{BinarySHA256: hex.EncodeToString(sum[:])}
+	c.Build = &BuildProvenance{BinarySHA256: hex.EncodeToString(h.Sum(nil))}
 	return c, nil
 }
 
@@ -188,31 +196,36 @@ func inventoryContext(ctx context.Context, root, dest string) (string, error) {
 			}
 			return nil
 		}
-		b, err := readFileContext(ctx, p)
-		if err != nil {
-			return err
+		var size [8]byte
+		binary.BigEndian.PutUint64(size[:], uint64(info.Size()))
+		_, _ = h.Write(size[:])
+		var writer io.Writer = h
+		var output *os.File
+		if dest != "" {
+			output, err = os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600|(info.Mode().Perm()&0111))
+			if err != nil {
+				return err
+			}
+			writer = io.MultiWriter(h, output)
+		}
+		count, readErr := streamFileContext(ctx, p, writer)
+		if output != nil {
+			closeErr := output.Close()
+			if readErr == nil {
+				readErr = closeErr
+			}
+		}
+		if readErr != nil {
+			return readErr
 		}
 		after, err := os.Lstat(p)
-		if err != nil || !os.SameFile(info, after) || info.Size() != after.Size() || !info.ModTime().Equal(after.ModTime()) {
+		if err != nil {
+			return fmt.Errorf("inspect entry %q: %w", rel, err)
+		}
+		if !os.SameFile(info, after) || info.Size() != after.Size() || !info.ModTime().Equal(after.ModTime()) || count != info.Size() {
 			return fmt.Errorf("entry changed: %q", rel)
 		}
-		var size [8]byte
-		binary.BigEndian.PutUint64(size[:], uint64(len(b)))
-		_, _ = h.Write(size[:])
-		for offset := 0; offset < len(b); {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			end := min(offset+32*1024, len(b))
-			_, _ = h.Write(b[offset:end])
-			offset = end
-		}
-		if dest != "" {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			return writeFileContext(ctx, target, b, 0600|(info.Mode().Perm()&0111))
-		}
+
 		return nil
 	})
 	if err != nil {
@@ -261,6 +274,9 @@ func checkReplacementsContext(ctx context.Context, root string) error {
 
 // Cancellation is checked between reads; a blocked filesystem call cannot be interrupted here.
 func readFileContext(ctx context.Context, path string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -285,27 +301,37 @@ func readFileContext(ctx context.Context, path string) ([]byte, error) {
 	}
 }
 
-func writeFileContext(ctx context.Context, path string, data []byte, mode os.FileMode) error {
+func streamFileContext(ctx context.Context, path string, dest io.Writer) (int64, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return 0, err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	f, err := os.Open(path)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer f.Close()
-	for len(data) > 0 {
+	var total int64
+	buf := make([]byte, 32*1024)
+	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return total, err
 		}
-		n, err := f.Write(data[:min(len(data), 32*1024)])
-		if err != nil {
-			return err
+		n, e := f.Read(buf)
+		if n > 0 {
+			written, werr := dest.Write(buf[:n])
+			total += int64(written)
+			if werr != nil {
+				return total, werr
+			}
+			if written != n {
+				return total, io.ErrShortWrite
+			}
 		}
-		if n == 0 {
-			return io.ErrShortWrite
+		if e == io.EOF {
+			return total, nil
 		}
-		data = data[n:]
+		if e != nil {
+			return total, e
+		}
 	}
-	return f.Close()
 }

@@ -243,6 +243,53 @@ var _ = Describe("conservative Git comparisons", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(why).To(ContainSubstring("ambiguous"))
 	})
+	It("detects case-colliding untracked files despite ignoreCase configuration", func() {
+		source := filepath.Join(root, "catalogue/new/app.json")
+		extra := filepath.Join(root, "catalogue/new/APP.json")
+		if _, e := os.Stat(extra); e == nil {
+			Skip("filesystem does not distinguish case")
+		}
+		Expect(os.WriteFile(extra, []byte("different"), 0644)).To(Succeed())
+		a, e := os.Stat(source)
+		Expect(e).NotTo(HaveOccurred())
+		b, e := os.Stat(extra)
+		Expect(e).NotTo(HaveOccurred())
+		if os.SameFile(a, b) {
+			Skip("filesystem does not distinguish case")
+		}
+		run("config", "core.ignoreCase", "true")
+		_, _, why, e := CompareChanges(context.Background(), root, head, SelectionRequest{Mode: "push", Base: base, Head: head})
+		Expect(e).NotTo(HaveOccurred())
+		Expect(why).NotTo(BeEmpty())
+	})
+	It("falls back for nonempty nested Git metadata", func() {
+		p := filepath.Join(root, "docs/.git/input")
+		Expect(os.MkdirAll(filepath.Dir(p), 0755)).To(Succeed())
+		Expect(os.WriteFile(p, []byte("hidden"), 0644)).To(Succeed())
+		_, _, why, e := CompareChanges(context.Background(), root, head, SelectionRequest{Mode: "push", Base: base, Head: head})
+		Expect(e).NotTo(HaveOccurred())
+		Expect(why).NotTo(BeEmpty())
+	})
+	It("does not lazily fetch missing promisor objects", func() {
+		if runtime.GOOS == "windows" {
+			Skip("sentinel transport uses a shell script")
+		}
+		blob := run("rev-parse", base+"^{tree}")
+		Expect(os.Remove(filepath.Join(root, ".git/objects", blob[:2], blob[2:]))).To(Succeed())
+		marker := filepath.Join(GinkgoT().TempDir(), "transport")
+		script := filepath.Join(GinkgoT().TempDir(), "transport.sh")
+		Expect(os.WriteFile(script, []byte("#!/bin/sh\ntouch "+marker+"\nexit 1\n"), 0755)).To(Succeed())
+		run("config", "extensions.partialClone", "origin")
+		run("config", "remote.origin.promisor", "true")
+		run("config", "remote.origin.partialclonefilter", "blob:none")
+		run("config", "remote.origin.url", "ext::"+script)
+		run("config", "protocol.ext.allow", "always")
+		_, _, why, e := CompareChanges(context.Background(), root, head, SelectionRequest{Mode: "push", Base: base, Head: head})
+		Expect(e).NotTo(HaveOccurred())
+		Expect(why).To(ContainSubstring("comparison unavailable"))
+		_, e = os.Stat(marker)
+		Expect(os.IsNotExist(e)).To(BeTrue())
+	})
 	It("falls back for a shallow repository", func() {
 		dest := filepath.Join(GinkgoT().TempDir(), "shallow")
 		cmd := exec.Command("git", "clone", "-q", "--depth=1", "file://"+root, dest)

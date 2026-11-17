@@ -44,6 +44,10 @@ func planCandidateWithCoverage(ctx context.Context, root, moduleCache string, ti
 	if err != nil || moduleCache == "" {
 		return Plan{}, fmt.Errorf("module cache required")
 	}
+	cache, err = filepath.EvalSymlinks(cache)
+	if err != nil {
+		return Plan{}, fmt.Errorf("module cache: %w", err)
+	}
 	c, err := Capture(ctx, root, cache)
 	if c != nil {
 		defer c.Close()
@@ -68,15 +72,24 @@ func planCandidateWithCoverage(ctx context.Context, root, moduleCache string, ti
 		return Plan{}, err
 	}
 	hash, err := inventoryContext(ctx, c.source, "")
-	if err != nil || hash != c.Candidate.ContentSHA256 {
+	if err != nil {
+		return Plan{}, fmt.Errorf("inspect source: %w", err)
+	}
+	if hash != c.Candidate.ContentSHA256 {
 		return Plan{}, fmt.Errorf("checkout changed during planning")
 	}
 	captured, err := inventoryContext(ctx, c.Root, "")
-	if err != nil || captured != c.Candidate.ContentSHA256 {
+	if err != nil {
+		return Plan{}, fmt.Errorf("inspect capture: %w", err)
+	}
+	if captured != c.Candidate.ContentSHA256 {
 		return Plan{}, fmt.Errorf("captured checkout changed during planning")
 	}
 	rev, err := git(ctx, c.source, "rev-parse", "--verify", "HEAD^{commit}")
-	if err != nil || strings.TrimSpace(string(rev)) != c.Candidate.Revision {
+	if err != nil {
+		return Plan{}, fmt.Errorf("inspect revision: %w", err)
+	}
+	if strings.TrimSpace(string(rev)) != c.Candidate.Revision {
 		return Plan{}, fmt.Errorf("checkout revision changed during planning")
 	}
 	if err := ctx.Err(); err != nil {

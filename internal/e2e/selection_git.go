@@ -29,9 +29,9 @@ func (b *gitOutput) Write(p []byte) (int, error) {
 	return n, nil
 }
 func git(ctx context.Context, root string, args ...string) ([]byte, error) {
-	argv := append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.filemode=true", "-c", "core.worktree=" + root, "-c", "core.bare=false", "-c", "core.attributesFile=/dev/null", "-c", "core.hooksPath=/dev/null", "-c", "diff.external=", "-C", root}, args...)
+	argv := append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.filemode=true", "-c", "core.ignorecase=false", "-c", "core.worktree=" + root, "-c", "core.bare=false", "-c", "core.attributesFile=/dev/null", "-c", "core.hooksPath=/dev/null", "-c", "diff.external=", "-C", root}, args...)
 	cmd := exec.CommandContext(ctx, "git", argv...)
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_NO_REPLACE_OBJECTS=1", "GIT_GRAFT_FILE=" + os.DevNull, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"}
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1", "GIT_GRAFT_FILE=" + os.DevNull, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"}
 	configureProcessGroup(cmd)
 	cmd.WaitDelay = time.Second
 	var out, stderr gitOutput
@@ -188,20 +188,17 @@ func CompareChanges(ctx context.Context, root, revision string, request Selectio
 		if err != nil || !info.Mode().IsRegular() || ((info.Mode().Perm()&0111) != 0) != (fields[0] == "100755") {
 			return fallback("tracked file mode or type differs from index")
 		}
-		data, err := readFileContext(ctx, filename)
-		if err != nil {
+		h := sha1.New()
+		fmt.Fprintf(h, "blob %d\x00", info.Size())
+		n, err := streamFileContext(ctx, filename, h)
+		if err != nil || n != info.Size() {
 			return fallback("tracked file cannot be read")
 		}
-		h := sha1.New()
-		fmt.Fprintf(h, "blob %d\x00", len(data))
-		for offset := 0; offset < len(data); {
-			if ctx.Err() != nil {
-				return fallback("tracked file inspection cancelled")
-			}
-			end := min(offset+32*1024, len(data))
-			_, _ = h.Write(data[offset:end])
-			offset = end
+		after, err := os.Lstat(filename)
+		if err != nil || !os.SameFile(info, after) || info.Size() != after.Size() || !info.ModTime().Equal(after.ModTime()) {
+			return fallback("tracked file changed during inspection")
 		}
+
 		if fmt.Sprintf("%x", h.Sum(nil)) != fields[1] {
 			return fallback("tracked file bytes differ from index")
 		}
@@ -224,6 +221,9 @@ func CompareChanges(ctx context.Context, root, revision string, request Selectio
 				return filepath.SkipDir
 			}
 			return nil
+		}
+		if d.Name() == ".git" {
+			return fmt.Errorf("nested Git metadata")
 		}
 		if !d.IsDir() {
 			return nil

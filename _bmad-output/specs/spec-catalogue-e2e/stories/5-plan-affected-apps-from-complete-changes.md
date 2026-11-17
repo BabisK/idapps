@@ -5,7 +5,7 @@ created: '2026-11-17'
 status: 'done'
 baseline_revision: '32169628c4d94cec21aff1cb63888c2c9fde944e'
 review_loop_iteration: 0
-followup_review_recommended: true
+followup_review_recommended: false
 context: []
 warnings: [oversized]
 deferred:
@@ -105,6 +105,27 @@ deferred:
   - `[low]` `[patch]` R3 — Windows cannot establish a Unix executable-mode test state — Local Go os/file.go:636 and syscall Windows Chmod show only the owner-write bit is used. The new test would fail without exercising a real execute-bit change. Skip that unsupported setup specifically on Windows and retain all other Git cases and Linux assertions. Applied: Only the unsupported Windows execute-bit setup is skipped; the Linux assertion and other Git cases remain active.
 
 
+### 2026-11-17 — Follow-up review pass
+- verdicts: 16 findings — high 0, medium 8, low 4, false 4, maybe-false 0
+- findings:
+  - `[medium]` `[patch]` FV1 — Overall planner deadline lacks a consumer regression — Pre-verified gap: direct coverage timeouts do not protect the public planner's single WithTimeout wrapper. Add bounded public-planner deadline/empty-plan evidence through the existing callback seam, distinct from phase timeouts. Applied: A real planner case reaches the coverage callback, awaits its 20-second overall deadline under a distinct 60-second caller watchdog, and requires bounded failure with Plan{}.
+  - `[medium]` `[patch]` FE1 — Promisor objects can trigger lazy network fetches — Root reproduced a missing commit invoking a configured transport in a promisor repository; GIT_NO_LAZY_FETCH=1 prevents that attempt. Set the environment guard and require fallback without a transport sentinel. Applied: Sanitized Git commands set GIT_NO_LAZY_FETCH=1; missing promisor-tree evidence falls back without executing a configured transport sentinel.
+  - `[medium]` `[patch]` FB1 — Case-insensitive Git settings hide extra captured names — Root reproduced core.ignoreCase=true hiding an added case-colliding file on a case-sensitive filesystem. Force exact case evidence or otherwise conservatively detect the extra captured input. Applied: Git commands force core.ignorecase=false; a real case-collision setup checks support and requires conservative fallback.
+  - `[medium]` `[patch]` FB2 — Nested Git metadata escapes status — Root reproduced nonempty docs/.git/input being absent from status; capture excludes only root .git and therefore records these bytes. Treat nested Git metadata as uncertain local input rather than allowing an empty/partial event selection. Applied: The source directory walk rejects nested .git metadata as uncertain, while retaining root .git exclusion.
+  - `[medium]` `[patch]` FB3 — CLI signals do not cancel bounded children — The command passes Background while child commands use separate process groups. Normal interrupt/termination bypasses cancellation and deferred private-artifact cleanup. Use a signal-aware parent context and an actual command/process regression on supported platforms. Applied: The command passes a signal.NotifyContext parent; an actual built-command test proves reached-child termination, no plan and private capture cleanup.
+  - `[medium]` `[patch]` FB4 — Inspection failures are mislabeled as drift — Capture and planning collapse context/filesystem/Git errors into changed-checkout messages, losing errors.Is cancellation/deadline evidence that consumers need to classify failure. Preserve wrapped inspection causes and reserve drift messages for actual identity mismatches. Applied: Capture and planner wrap inspection errors, preserving errors.Is cancellation/deadline classification; real drift diagnostics remain separate.
+  - `[medium]` `[patch]` FB5 — Cache aliases are resolved only inside capture — Capture resolves the cache but coverage receives the original alias. Retargeting it between phases changes compilation inputs and can bypass the earlier outside-checkout check. Resolve once in the planner and use that physical path for both phases; test alias retargeting. Applied: The planner resolves the cache before either phase, and a real callback retargets the original alias while the sealed plan continues using the physical cache.
+  - `[medium]` `[patch]` FB6 — Context-aware file consumption accumulates whole files — The new bytes.Buffer helper still makes ignored/tracked large files consume proportional memory, increasing the old full-read limitation during capture. Stream inventory framing/hash/copy and raw tracked-byte hashing with fixed-size buffers while preserving exact bytes and drift checks. Applied: Inventory framing/hash/copy, binary hashing and raw index checks use a fixed 32 KiB streaming buffer with byte-count and metadata drift checks; bounded progress/cancellation regression passes.
+  - `[low]` `[reject]` FB7 — Production catalogue validation is context-free — The authoritative ReadTree operation is pre-existing, caps catalogue payload at 5 MiB and has no context API. Cancellation is checked at surrounding cooperative boundaries; interrupting its internal validation would require a new production interface or a more complex subprocess/lifecycle. This rare short overrun is low impact and not worth that added surface; no arbitrary blocked kernel-call guarantee is claimed.
+  - `[low]` `[patch]` FB8 — Already-cancelled reads still open paths — readFileContext checks cancellation after os.Open. Add the direct pre-open context check, including a regression that proves cancellation takes precedence before path access. Applied: Cancellation is checked before os.Open; a cancelled missing-path test verifies priority over path access.
+  - `[false]` `[reject]` FI1 — Copy sources must execute because the matrix mentions both paths — The original resolved story requires both rename paths and exact affected-byte ownership; first-pass I6 correctly removed unchanged copy-source selection. Copies are additions at the real comparison surface, while the parser safely accepts both paths if a C record is encountered. No changed source is omitted, and no reverse-dependency promise is made.
+  - `[false]` `[reject]` FI2 — Descriptor table constructs placeholder prerequisite evidence — These are deliberately selector/contract unit fixtures, not emitted production plans. Separate public planner cases validate full prerequisites and a real descriptor format change; production PlanCandidate always captures, builds and checks coverage before sealing. No fake prerequisite result reaches the command or a real candidate.
+  - `[false]` `[reject]` FI3 — Absent current owners are unknown rather than removed — The public planner first validates the complete current catalogue and suite correspondence. A current orphan or malformed inventory fails; a well-formed changed owner absent from that validated inventory is not executable and must not select unrelated apps solely due to deletion. Uncertain/malformed Git paths still fall back to all. No reachable current affected app is omitted by this rule.
+  - `[false]` `[reject]` FI4 — Success is demonstrated only on constructed candidates — carried from I4: the actual command correctly rejects exactly 22 missing real suites with empty stdout. Synthetic conforming candidates establish planner mechanics without claiming current catalogue/runtime/CI acceptance; later suite stories supply real coverage.
+  - `[low]` `[patch]` FR1 — Signal marker existence precedes PID readiness — Root inspection confirms shell redirection creates the marker before echo writes its contents. Wait for complete positive PID evidence before signaling the built command, preserving actual child/private cleanup assertions. Applied: The signal regression waits for newline-terminated valid positive PID data before signaling.
+  - `[low]` `[patch]` FR2 — Alias test skips supported Windows hosts — The new alias test skips every Windows host based on possible privilege failure. Existing createCoverageSymlink handles actual unsupported/permission failures; reuse it so privileged supported hosts execute the regression. Applied: Both cache aliases use the existing capability-aware symlink helper, removing the blanket Windows skip.
+
+
 ## Design Notes
 
 Prefer conservative fallback over elaborate dependency/diff reconstruction. Known unrelated documentation may include root README/CHANGELOG/LICENSE, `docs/` and planning Markdown under `_bmad-output/`; unknown non-document paths select all. An app's own README or fixture documentation remains an app-owned change. Catalogue root metadata/schema and unknown shared e2e paths are shared inputs. No broad Markdown exemption may hide app-owned files or executable shared code.
@@ -127,8 +148,8 @@ The integrated success path may use all-passed prerequisites because it emits no
 Status: done
 Branch: `feat/catalogue-e2e`
 Implementation baseline: `32169628c4d94cec21aff1cb63888c2c9fde944e`
-Checkpoint: Story 5 has no spec or done checkpoint. Continue the recommended
-follow-up review automatically; story 6's specification is the next approval stop.
+Checkpoint: Story 5 has no spec or done checkpoint. Its follow-up has converged;
+continue story 6 planning and stop at that specification's configured checkpoint.
 
 Implemented a reusable exact-owner selector, complete bounded Git comparisons,
 full candidate capture/build/coverage composition and an offline sealed-plan
@@ -145,7 +166,7 @@ Files changed:
 - [candidate.go](../../../../internal/e2e/candidate.go) — canonical paths, bounded build/Git processes and cooperative traversal/read/hash/copy cancellation.
 - [coverage.go](../../../../internal/e2e/coverage.go) — explicit module cache and the pinned absolute Go compiler, preserving public coverage API.
 - Adjacent [selection tests](../../../../internal/e2e/selection_test.go), [Git tests](../../../../internal/e2e/selection_git_test.go), [planning tests](../../../../internal/e2e/planning_test.go), [candidate tests](../../../../internal/e2e/candidate_test.go) and [coverage tests](../../../../internal/e2e/coverage_test.go) — independent offline behavior evidence.
-- [command](../../../../tools/catalogue-plan/main.go) and [command test](../../../../tools/catalogue-plan/main_test.go) — strict flags, fresh local/CI identity and JSON-only success boundary; successful actual command execution is also covered by planning tests.
+- [command](../../../../tools/catalogue-plan/main.go), [command test](../../../../tools/catalogue-plan/main_test.go) and [Linux signal test](../../../../tools/catalogue-plan/signal_linux_test.go) — strict flags, fresh identity, JSON-only success and actual interrupted-child cleanup; successful command execution is also covered by planning tests.
 - [contributor guide](../../../../docs/catalogue-e2e.md) and this specification — planning commands, scope limits and review evidence.
 
 Investigation, implementation and fixes used Terra at medium effort. Readiness and
@@ -164,24 +185,38 @@ secrecy boundary. Three rejected findings concerned later event/job wiring,
 intentional staged real-suite delivery and explicitly absent deleted identities.
 No intent gap or spec repair loop was required; the intent contract is unchanged.
 
-Follow-up review recommendation: **true**. Patched groups: high 0, medium 10,
-low 2. Specific remaining independent-review risk: the raw tracked-byte/index,
-effective filter/configuration and ancestry guards, plus cooperative traversal
-cancellation, were added after the first reviews. Regression and full checks pass,
-but those patched forms have not yet received a fresh independent review.
+The follow-up independently reviewed the first pass's patched forms. All 16 new
+findings are individually logged: high 0, medium 8, low 4, false 4. Eleven direct
+patch groups (medium 8, low 3) add no new public API. They harden Git case/nested
+metadata and lazy-object evidence, CLI signal cancellation, inspection error
+preservation, physical cache consistency and bounded streaming, with consumer
+regressions for the overall deadline and supported test setup. No additional
+item was deferred; the one pre-existing compiler-diagnostic entry remains intact.
+One rare context-free production validation overrun was rejected as low impact:
+ReadTree caps payload at 5 MiB and adding a production context API or a separate
+subprocess is more complexity than this boundary warrants. Four rejected intent
+observations concerned unchanged copy-source expansion, deliberate selector unit
+fixtures, validated absent identities and staged real-suite delivery. Exact
+refutations and the carried rejection are recorded above.
+Across both passes: **37 findings — high 0, medium 23, low 7, false 7**.
+
+Follow-up review recommendation: **false**. This follow-up patched high 0,
+medium 8 and low 3 groups. The workflow's follow-up convergence rule is satisfied;
+patch volume does not require another pass. The original Git/configuration and
+cancellation review risks received independent review and full regression checks.
 
 Final verification:
-- `go test -count=1 ./internal/e2e` with Ginkgo JSON — **329 passed, zero skips**.
-- `go test -count=1 ./tools/catalogue-plan` with separate JSON — **1 passed, zero skips**.
+- `go test -count=1 ./internal/e2e` with Ginkgo JSON — **337 passed, zero skips**.
+- `go test -count=1 ./tools/catalogue-plan` with separate JSON — **2 passed, zero skips**.
 - `go test -count=1 ./tools/catalogue-coverage` — passed.
 - `go test ./...` — passed, default tests remain offline.
 - `go test -race -count=1 ./internal/e2e ./tools/catalogue-plan` — passed.
 - `go run ./tools/catalogue-compat` — descriptors and cross-app resources valid.
 - Actual `catalogue-plan -event manual-all` against this checkout — expected nonzero,
   exactly **22 missing suites**, empty stdout; no fabricated plan or runtime claim.
-- `GOOS=windows GOARCH=amd64 go test -c -o /tmp/idapps-story5-final-windows.test.exe ./internal/e2e` — passed; compilation is not Windows runtime acceptance.
+- Windows/amd64 cross-compilation of `internal/e2e` and `tools/catalogue-plan` — passed; compilation is not Windows runtime acceptance.
 - `git diff --check` — passed. Root read the complete initial diff and every patch,
-  including the effective worktree-filter fix and platform test boundary.
+  including streaming, signal handling, lazy-fetch prevention, cache resolution and final test-readiness corrections.
 
 Matrix audit against passing reports:
 
@@ -192,8 +227,8 @@ Matrix audit against passing reports:
 | Deletion/dynamic membership | Real conforming planner cases for new, renamed and removed apps; absent identity omitted only with complete current coverage. |
 | Shared/unrelated docs | Integrated two-app shared selection; docs-only sealed empty plan; executable docs inputs select all. |
 | Manual requests | Exact app and all via public planner/actual command; unknown and contradictory requests fail. |
-| Candidate coherence | Staged/untracked/ignored, index-hidden, mode and normalization evidence; separate source/captured post-discovery drift failures. |
-| Prerequisite/process failure | No-plan build/coverage failure; malformed diff/score and unavailable/shallow revisions; cancellation and bounded subprocess guards. |
+| Candidate coherence | Staged/untracked/ignored, hidden index/case/nested metadata, mode and normalization evidence; source/captured drift and cache alias retargeting; bounded streaming/cancellation. |
+| Prerequisite/process failure | No-plan build/coverage failure; malformed diff/score and unavailable/shallow/promisor revisions; overall deadline, typed final-inspection cancellation and actual CLI signal/child/private cleanup. |
 | Fresh identity | Consecutive actual command plans retain candidate identity and have distinct local nonces/seals; existing CI-attempt binding contract tests also pass. |
 
 Residual limits: actual app suites remain intentionally missing. No real Docker,
@@ -201,6 +236,7 @@ CI artifact/job integration or branch-rule acceptance is claimed. Filesystem
 cancellation is cooperative between operations/chunks and cannot interrupt an
 arbitrary blocked kernel call. Linux process-group behavior remains the initial
 verified target; non-Linux descendant termination is not established. Unix execute
-bits cannot be created by Windows os.Chmod, so only that test setup skips there;
-all 329 Linux cases ran. Git evidence supports the existing canonical 40-hex commit
+bits and POSIX sentinel transports require supported test setup; symlink setup
+uses actual capability checks, and the signal process test is Linux-specific.
+All 337 Linux support cases and both command cases ran. Git evidence supports the existing canonical 40-hex commit
 contract and falls back conservatively on unsupported/incomplete evidence.
