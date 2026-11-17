@@ -17,6 +17,16 @@ var _ = Describe("checkout inventory", func() {
 	var root string
 	BeforeEach(func() { var err error; root, err = os.MkdirTemp("", "inventory-"); Expect(err).NotTo(HaveOccurred()) })
 	AfterEach(func() { Expect(os.RemoveAll(root)).To(Succeed()) })
+	It("honors cancellation before inventory traversal and file reads", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err := inventoryContext(ctx, root, "")
+		Expect(err).To(MatchError(context.Canceled))
+		p := filepath.Join(root, "input")
+		Expect(os.WriteFile(p, []byte("content"), 0600)).To(Succeed())
+		_, err = readFileContext(ctx, p)
+		Expect(err).To(MatchError(context.Canceled))
+	})
 	It("includes ignored and untracked content, deletion, and executable mode", func() {
 		p := filepath.Join(root, "ignored")
 		Expect(os.WriteFile(p, []byte("one"), 0600)).To(Succeed())

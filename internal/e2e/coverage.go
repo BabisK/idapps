@@ -27,6 +27,10 @@ type Coverage struct {
 
 // CheckCatalogueCoverage validates the checkout and discovers every app suite offline.
 func CheckCatalogueCoverage(ctx context.Context, root string, timeout time.Duration) ([]Coverage, error) {
+	return checkCatalogueCoverage(ctx, root, timeout, "")
+}
+
+func checkCatalogueCoverage(ctx context.Context, root string, timeout time.Duration, moduleCache string) ([]Coverage, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
@@ -72,6 +76,9 @@ func CheckCatalogueCoverage(ctx context.Context, root string, timeout time.Durat
 		if e.IsDir() {
 			dirs[e.Name()] = true
 			err = filepath.WalkDir(filepath.Join(base, e.Name()), func(p string, d os.DirEntry, err error) error {
+				if e := ctx.Err(); e != nil {
+					return e
+				}
 				if err != nil {
 					return err
 				}
@@ -124,10 +131,19 @@ func CheckCatalogueCoverage(ctx context.Context, root string, timeout time.Durat
 	}
 	defer os.RemoveAll(tmp)
 	env := cleanCoverageEnv()
+	if moduleCache != "" {
+		filtered := env[:0]
+		for _, entry := range env {
+			if !strings.HasPrefix(entry, "GOMODCACHE=") {
+				filtered = append(filtered, entry)
+			}
+		}
+		env = append(filtered, "GOMODCACHE="+moduleCache)
+	}
 	for i, n := range names {
 		binary := filepath.Join(tmp, coverageBinaryName(i))
 		pkg := "./e2e/catalogue/" + n
-		out, err := coverageCommand(ctx, timeout, root, env, "go", "test", "-mod=readonly", "-c", "-o", binary, pkg)
+		out, err := coverageCommand(ctx, timeout, root, env, filepath.Join(runtime.GOROOT(), "bin", "go"), "test", "-mod=readonly", "-c", "-o", binary, pkg)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("%s compilation: %v: %s", pkg, err, out))
 		}

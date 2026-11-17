@@ -40,6 +40,19 @@ var _ = Describe("behavior", ` + label + `, func() { BeforeEach(func() { _ = os.
 `
 		Expect(os.WriteFile(filepath.Join(suite, "suite_test.go"), []byte(source), 0644)).To(Succeed())
 	}
+	It("uses the pinned Go executable when PATH contains a hostile compiler", func() {
+		writeSuite(`Label("app:aws")`)
+		dir := GinkgoT().TempDir()
+		marker := filepath.Join(dir, "invoked")
+		fake := filepath.Join(dir, "go")
+		Expect(os.WriteFile(fake, []byte("#!/bin/sh\ntouch "+marker+"\nexit 1\n"), 0755)).To(Succeed())
+		GinkgoT().Setenv("PATH", dir)
+		result, err := CheckCatalogueCoverage(context.Background(), root, time.Minute)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result).To(HaveLen(1))
+		_, err = os.Stat(marker)
+		Expect(os.IsNotExist(err)).To(BeTrue())
+	})
 	It("accepts a checkout reached through a symlink", func() {
 		writeSuite(`Label("app:aws")`)
 		alias := filepath.Join(GinkgoT().TempDir(), "checkout")
