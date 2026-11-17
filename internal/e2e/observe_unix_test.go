@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -496,7 +497,7 @@ var _ = Describe("session proxy mutation and uncertain acquisition", func() {
 		for _, tc := range []struct {
 			method, path string
 			status       int
-		}{{"POST", "/containers/owned/start", 204}, {"DELETE", "/volumes/data", 204}, {"POST", "/containers/foreign/stop", 403}, {"DELETE", "/containers/alias", 403}, {"DELETE", "/volumes/foreign", 403}} {
+		}{{"POST", "/containers/owned/start", 204}, {"POST", "/containers/owned/kill?signal=SIGINT", 204}, {"POST", "/containers/foreign/kill?signal=SIGINT", 403}, {"DELETE", "/volumes/data", 204}, {"POST", "/containers/foreign/stop", 403}, {"DELETE", "/containers/alias", 403}, {"DELETE", "/volumes/foreign", 403}} {
 			req, _ := http.NewRequest(tc.method, "http://docker"+tc.path, nil)
 			resp, e := client.Do(req)
 			Expect(e).NotTo(HaveOccurred())
@@ -504,7 +505,7 @@ var _ = Describe("session proxy mutation and uncertain acquisition", func() {
 			resp.Body.Close()
 		}
 		o.close()
-		Expect(mutations.Load()).To(Equal(int32(2)))
+		Expect(mutations.Load()).To(Equal(int32(3)))
 	})
 	DescribeTable("reports an unresolved acquisition when a create response is delayed during shutdown", func(kind string) {
 		dir := GinkgoT().TempDir()
@@ -598,5 +599,193 @@ var _ = Describe("create response bounds", func() {
 	It("refuses oversized create requests", func() {
 		_, err := readCreateRequest(strings.NewReader(strings.Repeat("x", createIOLimit+1)))
 		Expect(err).To(MatchError(ContainSubstring("limit")))
+	})
+})
+
+var _ = Describe("session proxy safety boundaries", func() {
+	It("rejects unsupported mutations without forwarding them", func() {
+		dir := GinkgoT().TempDir()
+		socket := filepath.Join(dir, "engine.sock")
+		l, err := net.Listen("unix", socket)
+		Expect(err).NotTo(HaveOccurred())
+		var forwarded atomic.Int32
+		server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { forwarded.Add(1); w.WriteHeader(http.StatusNoContent) })}
+		go server.Serve(l)
+		defer server.Close()
+		s := &Session{EngineID: "engine", client: &http.Client{Transport: observerInfoTransport{}}}
+		pdir := filepath.Join(dir, "proxy")
+		Expect(os.Mkdir(pdir, 0700)).To(Succeed())
+		o, host, err := startObserverWithSession(pdir, engine.Endpoint{Host: "unix://" + socket}, s)
+		Expect(err).NotTo(HaveOccurred())
+		client := &http.Client{Transport: &http.Transport{DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+			return net.Dial("unix", strings.TrimPrefix(host, "unix://"))
+		}}}
+		for _, tc := range []struct{ method, path string }{{"POST", "/containers/id/restart"}, {"POST", "/containers/id/update"}, {"POST", "/containers/prune"}, {"POST", "/volumes/prune"}, {"DELETE", "/images/image"}} {
+			req, _ := http.NewRequest(tc.method, "http://docker/v1.47"+tc.path, nil)
+			resp, e := client.Do(req)
+			Expect(e).NotTo(HaveOccurred())
+			Expect(resp.StatusCode).To(Equal(http.StatusForbidden))
+			resp.Body.Close()
+		}
+		resp, err := client.Post("http://docker/containers/create?name=foreign", "application/json", strings.NewReader(`{"Image":"image","Labels":{"io.idapps.installation":"foreign","io.idapps.app":"app"}}`))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.StatusCode).To(Equal(http.StatusBadRequest))
+		resp.Body.Close()
+		o.close()
+		Expect(forwarded.Load()).To(BeZero())
+	})
+	It("validates bind sources and rejects legacy and unowned named creates", func() {
+		root := GinkgoT().TempDir()
+		safe := filepath.Join(root, "safe")
+		Expect(os.Mkdir(safe, 0700)).To(Succeed())
+		foreign := GinkgoT().TempDir()
+		link := filepath.Join(root, "link")
+		Expect(os.Symlink(foreign, link)).To(Succeed())
+		s := &Session{State: &Isolation{Root: root}, EngineID: "engine", Installation: "install", client: &http.Client{Transport: observerInfoTransport{}}}
+		o := &observer{session: s}
+		labels := map[string]string{"io.idapps.installation": "install", "io.idapps.app": "app"}
+		body := func(source string) []byte {
+			b, e := json.Marshal(map[string]any{"HostConfig": map[string]any{"Mounts": []any{map[string]string{"Type": "bind", "Source": source, "Target": "/data"}}}})
+			Expect(e).NotTo(HaveOccurred())
+			return b
+		}
+		Expect(o.verifyCreate(context.Background(), "service", body(safe), labels)).To(Succeed())
+		for _, source := range []string{foreign, link} {
+			Expect(o.verifyCreate(context.Background(), "service", body(source), labels)).To(HaveOccurred())
+		}
+		for _, raw := range []string{`{"HostConfig":{"Binds":["/tmp:/data"]}}`, `{"HostConfig":{"VolumesFrom":["foreign"]}}`} {
+			Expect(o.verifyCreate(context.Background(), "service", []byte(raw), labels)).To(HaveOccurred())
+		}
+		Expect(o.verifyCreate(context.Background(), "service", []byte(`{}`), map[string]string{})).To(HaveOccurred())
+		Expect(o.verifyCreate(context.Background(), "", []byte(`{"HostConfig":{"Mounts":[{"Type":"volume","Source":"","Target":"/data"}]}}`), nil)).To(Succeed())
+		Expect(o.verifyCreate(context.Background(), "", []byte(`{"Volumes":{"/data":{}}}`), nil)).To(Succeed())
+	})
+	It("requires current labels and creation identity for volume mounts and service mutations", func() {
+		dir := GinkgoT().TempDir()
+		socket := filepath.Join(dir, "engine.sock")
+		l, err := net.Listen("unix", socket)
+		Expect(err).NotTo(HaveOccurred())
+		var owner, app, created atomic.Value
+		owner.Store("install")
+		app.Store("app")
+		created.Store("time")
+		server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/info" {
+				io.WriteString(w, `{"ID":"engine"}`)
+				return
+			}
+			if strings.HasPrefix(r.URL.Path, "/volumes/") {
+				fmt.Fprintf(w, `{"Name":"data","CreatedAt":%q,"Labels":{"io.idapps.installation":%q,"io.idapps.app":%q}}`, created.Load(), owner.Load(), app.Load())
+				return
+			}
+			fmt.Fprintf(w, `{"Id":"service-id","Config":{"Labels":{"io.idapps.installation":%q,"io.idapps.app":%q}}}`, owner.Load(), app.Load())
+		})}
+		go server.Serve(l)
+		defer server.Close()
+		tr := &http.Transport{DialContext: func(_ context.Context, _, _ string) (net.Conn, error) { return net.Dial("unix", socket) }}
+		s := &Session{EngineID: "engine", Installation: "install", client: &http.Client{Transport: tr}, containers: map[string]containerOwnership{"service-id": {app: "app"}}, volumes: map[string]volumeOwnership{"data": {app: "app", createdAt: "time"}}}
+		o := &observer{session: s}
+		labels := map[string]string{"io.idapps.installation": "install", "io.idapps.app": "app"}
+		body := []byte(`{"HostConfig":{"Mounts":[{"Type":"volume","Source":"data","Target":"/data"}]}}`)
+		mutation, _ := http.NewRequest("POST", "http://docker/containers/service-id/start", nil)
+		volumeDelete, _ := http.NewRequest("DELETE", "http://docker/volumes/data", nil)
+		Expect(o.verifyCreate(context.Background(), "service", body, labels)).To(Succeed())
+		Expect(o.verifyMutation(mutation)).To(Succeed())
+		Expect(o.verifyMutation(volumeDelete)).To(Succeed())
+		for _, pair := range [][2]string{{"", "app"}, {"foreign", "app"}, {"install", ""}, {"install", "other"}} {
+			owner.Store(pair[0])
+			app.Store(pair[1])
+			Expect(o.verifyCreate(context.Background(), "service", body, labels)).To(HaveOccurred())
+			Expect(o.verifyMutation(mutation)).To(HaveOccurred())
+			Expect(o.verifyMutation(volumeDelete)).To(HaveOccurred())
+		}
+		owner.Store("install")
+		app.Store("app")
+		created.Store("replacement")
+		Expect(o.verifyMutation(volumeDelete)).To(HaveOccurred())
+		Expect(o.verifyCreate(context.Background(), "service", body, labels)).To(HaveOccurred())
+		delete(s.volumes, "data")
+		created.Store("time")
+		Expect(o.verifyCreate(context.Background(), "service", body, labels)).To(HaveOccurred())
+	})
+})
+
+var _ = Describe("session proxy safety boundaries at the HTTP surface", func() {
+	It("does not forward mutations or creates after ownership changes", func() {
+		root := GinkgoT().TempDir()
+		socket := filepath.Join(root, "engine.sock")
+		l, err := net.Listen("unix", socket)
+		Expect(err).NotTo(HaveOccurred())
+		foreign := GinkgoT().TempDir()
+		link := filepath.Join(root, "link")
+		Expect(os.Symlink(foreign, link)).To(Succeed())
+		var owner, app, created atomic.Value
+		owner.Store("install")
+		app.Store("app")
+		created.Store("time")
+		var mutations atomic.Int32
+		server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path == "/info":
+				fmt.Fprint(w, `{"ID":"engine"}`)
+			case r.Method == "GET" && strings.Contains(r.URL.Path, "/containers/"):
+				fmt.Fprintf(w, `{"Id":"service-id","Config":{"Labels":{"io.idapps.installation":%q,"io.idapps.app":%q}}}`, owner.Load(), app.Load())
+			case r.Method == "GET" && strings.Contains(r.URL.Path, "/volumes/"):
+				fmt.Fprintf(w, `{"Name":"data","CreatedAt":%q,"Labels":{"io.idapps.installation":%q,"io.idapps.app":%q}}`, created.Load(), owner.Load(), app.Load())
+			default:
+				mutations.Add(1)
+				w.WriteHeader(http.StatusNoContent)
+			}
+		})}
+		go server.Serve(l)
+		defer server.Close()
+		tr := &http.Transport{DialContext: func(_ context.Context, _, _ string) (net.Conn, error) { return net.Dial("unix", socket) }}
+		s := &Session{State: &Isolation{Root: root}, EngineID: "engine", Installation: "install", client: &http.Client{Transport: tr}, containers: map[string]containerOwnership{"service-id": {app: "app"}}, volumes: map[string]volumeOwnership{"data": {app: "app", createdAt: "time"}}}
+		done, err := s.beginAcquisition()
+		Expect(err).NotTo(HaveOccurred())
+		pdir := filepath.Join(root, "proxy")
+		Expect(os.Mkdir(pdir, 0700)).To(Succeed())
+		o, host, err := startObserverWithSession(pdir, engine.Endpoint{Host: "unix://" + socket}, s)
+		Expect(err).NotTo(HaveOccurred())
+		client := &http.Client{Timeout: time.Second, Transport: &http.Transport{DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+			return net.Dial("unix", strings.TrimPrefix(host, "unix://"))
+		}}}
+		call := func(method, path string, body io.Reader, status int) {
+			req, e := http.NewRequest(method, "http://docker"+path, body)
+			Expect(e).NotTo(HaveOccurred())
+			resp, e := client.Do(req)
+			Expect(e).NotTo(HaveOccurred())
+			Expect(resp.StatusCode).To(Equal(status))
+			resp.Body.Close()
+			Expect(mutations.Load()).To(BeZero())
+		}
+		for _, pair := range [][2]string{{"", "app"}, {"foreign", "app"}, {"install", ""}, {"install", "other"}} {
+			owner.Store(pair[0])
+			app.Store(pair[1])
+			for _, route := range []struct{ method, path string }{{"POST", "/containers/service-id/start"}, {"POST", "/containers/service-id/stop"}, {"DELETE", "/containers/service-id"}, {"DELETE", "/volumes/data"}} {
+				call(route.method, route.path, nil, http.StatusForbidden)
+			}
+		}
+		owner.Store("install")
+		app.Store("app")
+		created.Store("replacement")
+		call("DELETE", "/volumes/data", nil, http.StatusForbidden)
+		labels := map[string]string{"io.idapps.installation": "install", "io.idapps.app": "app"}
+		mountBody := func(typ, source string) io.Reader {
+			b, e := json.Marshal(map[string]any{"Image": "image", "Labels": labels, "HostConfig": map[string]any{"Mounts": []any{map[string]string{"Type": typ, "Source": source, "Target": "/data"}}}})
+			Expect(e).NotTo(HaveOccurred())
+			return bytes.NewReader(b)
+		}
+		for _, source := range []string{foreign, link} {
+			call("POST", "/containers/create?name=service", mountBody("bind", source), http.StatusBadRequest)
+		}
+		call("POST", "/containers/create?name=service", mountBody("volume", "data"), http.StatusBadRequest)
+		created.Store("time")
+		s.mu.Lock()
+		delete(s.volumes, "data")
+		s.mu.Unlock()
+		call("POST", "/containers/create?name=service", mountBody("volume", "data"), http.StatusBadRequest)
+		o.close()
+		done()
 	})
 })

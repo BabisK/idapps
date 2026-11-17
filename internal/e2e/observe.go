@@ -228,6 +228,11 @@ func startObserverWithSession(dir string, endpoint engine.Endpoint, session *Ses
 			}
 		}
 		if o.session != nil {
+			if err := allowedSessionRoute(r); err != nil {
+				o.addAcquisitionError(err)
+				http.Error(w, "unsupported Docker operation", http.StatusForbidden)
+				return
+			}
 			if err := o.verifyMutation(r); err != nil {
 				o.addAcquisitionError(err)
 				http.Error(w, "unowned Docker mutation", http.StatusForbidden)
@@ -271,7 +276,14 @@ func startObserverWithSession(dir string, endpoint engine.Endpoint, session *Ses
 				Image  string            `json:"Image"`
 				Labels map[string]string `json:"Labels"`
 			}
-			_ = json.Unmarshal(b, &v)
+			decodeErr := json.Unmarshal(b, &v)
+			if e == nil && o.session != nil {
+				if decodeErr != nil {
+					e = fmt.Errorf("invalid container create request")
+				} else {
+					e = o.verifyCreate(r.Context(), r.URL.Query().Get("name"), b, v.Labels)
+				}
+			}
 			o.mu.Lock()
 			o.observations[index].Image.Declared = v.Image
 			if e != nil {
@@ -468,7 +480,7 @@ func (o *observer) verifyMutation(r *http.Request) error {
 		}
 		isContainer := p == "containers"
 		if isContainer {
-			if !(r.Method == http.MethodDelete && len(parts) == i+2 || r.Method == http.MethodPost && len(parts) == i+3 && (parts[i+2] == "start" || parts[i+2] == "stop")) {
+			if !(r.Method == http.MethodDelete && len(parts) == i+2 || r.Method == http.MethodPost && len(parts) == i+3 && (parts[i+2] == "start" || parts[i+2] == "stop" || parts[i+2] == "kill" || parts[i+2] == "resize" || parts[i+2] == "attach" || parts[i+2] == "wait")) {
 				return nil
 			}
 		} else if !(r.Method == http.MethodDelete && len(parts) == i+2) {
@@ -517,4 +529,102 @@ func (o *observer) verifyMutation(r *http.Request) error {
 		return nil
 	}
 	return nil
+}
+
+// Limit a session launcher to the Docker operations its implementation uses.
+func allowedSessionRoute(r *http.Request) error {
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if len(parts) > 0 && strings.HasPrefix(parts[0], "v1.") {
+		parts = parts[1:]
+	}
+	path := strings.Join(parts, "/")
+	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && (path == "_ping" || path == "version" || path == "info") {
+		return nil
+	}
+	if r.Method == http.MethodGet {
+		if path == "containers/json" {
+			return nil
+		}
+		if len(parts) == 3 && parts[0] == "containers" && (parts[2] == "json" || parts[2] == "logs") {
+			return nil
+		}
+		if len(parts) == 2 && parts[0] == "volumes" {
+			return nil
+		}
+		if len(parts) >= 3 && parts[0] == "images" && parts[len(parts)-1] == "json" {
+			return nil
+		}
+	}
+	if r.Method == http.MethodPost {
+		if path == "containers/create" || path == "volumes/create" || path == "images/create" {
+			return nil
+		}
+		if len(parts) == 3 && parts[0] == "containers" {
+			switch parts[2] {
+			case "start", "stop", "kill", "resize", "attach", "wait":
+				return nil
+			}
+		}
+	}
+	if r.Method == http.MethodDelete && len(parts) == 2 && (parts[0] == "containers" || parts[0] == "volumes") {
+		return nil
+	}
+	return fmt.Errorf("unsupported Docker operation %s %s", r.Method, r.URL.Path)
+}
+
+func (o *observer) verifyCreate(ctx context.Context, name string, body []byte, labels map[string]string) error {
+	app := labels["io.idapps.app"]
+	if name != "" && (app == "" || labels["io.idapps.installation"] != o.session.Installation) {
+		return fmt.Errorf("unowned named container create")
+	}
+	var request struct {
+		Volumes    map[string]json.RawMessage `json:"Volumes"`
+		HostConfig struct {
+			Binds       []string `json:"Binds"`
+			VolumesFrom []string `json:"VolumesFrom"`
+			Mounts      []struct {
+				Type   string `json:"Type"`
+				Source string `json:"Source"`
+			} `json:"Mounts"`
+		} `json:"HostConfig"`
+	}
+	if err := json.Unmarshal(body, &request); err != nil {
+		return err
+	}
+	if len(request.HostConfig.Binds) > 0 || len(request.HostConfig.VolumesFrom) > 0 {
+		return fmt.Errorf("unproven legacy or anonymous mounts")
+	}
+	for _, m := range request.HostConfig.Mounts {
+		switch m.Type {
+		case "bind":
+			if o.session.State == nil || isolatedDir(o.session.State.Root, m.Source) != nil {
+				return fmt.Errorf("bind source outside isolation or symlinked")
+			}
+		case "volume":
+			if m.Source == "" {
+				continue
+			}
+			if name == "" || app == "" {
+				return fmt.Errorf("unproven volume mount")
+			}
+			var v struct {
+				Name      string            `json:"Name"`
+				CreatedAt string            `json:"CreatedAt"`
+				Labels    map[string]string `json:"Labels"`
+			}
+			exists, err := o.session.preflightInspect(ctx, "/volumes/"+url.PathEscape(m.Source), &v)
+			if err != nil {
+				return err
+			}
+			o.session.mu.Lock()
+			owned, ok := o.session.volumes[m.Source]
+			o.session.mu.Unlock()
+			if !exists || !ok || owned.app != app || v.Name != m.Source || v.CreatedAt != owned.createdAt || v.Labels["io.idapps.installation"] != o.session.Installation || v.Labels["io.idapps.app"] != app {
+				return fmt.Errorf("unowned volume mount")
+			}
+		default:
+			return fmt.Errorf("unsupported container mount type %q", m.Type)
+		}
+	}
+	return o.session.sameEngine(ctx)
 }

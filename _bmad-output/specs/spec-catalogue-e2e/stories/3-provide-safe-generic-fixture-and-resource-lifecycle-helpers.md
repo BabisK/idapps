@@ -5,7 +5,7 @@ created: '2026-11-13'
 status: 'done'
 baseline_revision: 'd7d82032956415f1323049fc331c71410fe6df6d'
 review_loop_iteration: 0
-followup_review_recommended: true
+followup_review_recommended: false
 context: []
 warnings: [oversized]
 deferred: []
@@ -124,6 +124,30 @@ deferred: []
   - `[false]` `[reject]` FI5 — Complete unchanged service lifecycle is not demonstrated — carried from I4: lower-level ownership/acquisition/cleanup and captured-process tests establish the generic support surface; the absence of a live complete service scenario is a documented coverage boundary, not a demonstrated malfunction.
   - `[false]` `[reject]` FI6 — No explicit real-Docker suite entry point — carried from I6: NewSession explicitly fails unavailable prerequisites; a live suite entry point and its acceptance evidence are downstream integration, not claimed by this offline support change.
 
+
+### 2026-11-17 — Review pass
+- Second follow-up pass of `4ff2944b0cfc9fc6a3e4282fc8279ddf1bc2a924`: 17 reviewer findings plus one root verification finding. All four review layers completed before triage; the intent audit was retried after a usage-limit interruption and user resumption.
+- verdicts: 18 findings — high 0, medium 12, low 0, false 6, maybe-false 0
+- findings:
+  - `[medium]` `[patch]` SB1 — Unsupported mutation routes bypass the session policy — verifyMutation returned nil for unrecognized mutation endpoints. Unsupported restart/update/prune/image-delete operations could bypass proof rules if a candidate emitted them; reject unsupported routes. The current interruption path does use kill, so kill remains supported only with exact-ID, engine and ownership checks. Applied: A session route allowlist now rejects unsupported operations. Supported kill(SIGINT), attach/wait/resize and lifecycle calls require exact acquired IDs and fresh engine/ownership checks; unsupported-route and owned/unowned kill cases pass.
+  - `[medium]` `[patch]` SB2 — Container bind payload is not checked against isolation — Create observation reads only Image/Labels, so an incorrect candidate request can bind an external or symlinked host directory even though Invoke's cwd/home are private. Validate actual structured bind sources; reject unsupported legacy forms before forwarding. Applied: Actual structured bind sources must pass isolatedDir under the session root; legacy Binds/VolumesFrom are rejected. Proxied foreign/symlink bind requests receive 400 with zero creates.
+  - `[medium]` `[patch]` SB3 — Actual named-volume attachments lack acquisition proof — Catalogue preflight does not validate the actual create request's Mounts/Binds/VolumesFrom. A mismatching candidate payload can attach an unproven volume; require current named-volume proof for actual attachments and allow newly allocated anonymous volumes. Applied: Structured named-volume attachments require current ledger/app/label/CreatedAt proof. Replaced/unproven sources are refused before create; source-empty mounts and Config.Volumes anonymous allocation remain supported.
+  - `[medium]` `[patch]` SB4 — Invalid named-container labels are rejected after mutation — A named create lacking the session installation/app proof reaches Docker and is rejected only when its ID is registered, leaving no proven ledger entry for cleanup. Validate those labels before forwarding the create. Applied: Named creates now require matching installation and nonempty app labels before forwarding; the proxy test proves rejection without a physical create.
+  - `[false]` `[reject]` SB5 — Shutdown falsely declares late creates safely cleaned — The code now returns explicit unresolved-acquisition errors for interrupted container and volume creates (FB2/FB3), preserving any complete proof already decoded. The fence establishes handler drainage, not daemon absence, and invocation does not claim success for this uncertainty. Guessing a late resource ID/name would violate the contract.
+  - `[medium]` `[patch]` SB6 — Fixture log request can target a replacement engine — Deferred log collection uses a fresh context but no sameEngine check; a replacement engine can supply evidence for that resource key. Verify engine identity before diagnostic reads and preserve an error/diagnostic on refusal. Applied: Deferred logs check sameEngine under their fresh context and retain a diagnostic/error when it differs; the replacement test sees no log request.
+  - `[medium]` `[patch]` SB7 — Pulled fixture resolved identity is only checked for nonemptiness — Built images require a full immutable aux ID, but pulled-image inspect accepts any nonempty string as create selector. Validate full sha256 image IDs for both paths without changing exact identity bytes. Applied: Both pull/build inspect paths require full sha256 IDs; realistic hash fixtures and malformed-inspection rejection pass.
+  - `[false]` `[reject]` SB8 — RUN network override bypasses the selected build network — The helper sends /build without version=2. The installed Docker backend uses BuildKit only for explicit BuilderBuildKit; the legacy dispatchRun rejects every RUN flag (builder/dockerfile/dispatchers.go), including --network. The alleged override cannot execute on this build path.
+  - `[medium]` `[patch]` SB9 — Interleaved log streams defeat secret matching — fixtureLogs concatenates frames in arrival order; stdout fragments separated by stderr text no longer form the known secret before matching. Reassemble streams before redaction with bounded, safe retained tails. Applied: Stdout and stderr are reassembled/redacted independently, with incomplete known-secret tails withheld at capture bounds. Interleaving, overlap and repeated-long-secret cases pass.
+  - `[medium]` `[patch]` SB10 — Fixture log truncation is silent — The decoder caps payload and slices rendered logs but emits no marker/diagnostic. Make incomplete diagnostic text explicit while preserving bounded output and safe redaction. Applied: Plain/framed log truncation now carries an explicit marker within bounded evidence; overflow and secret-tail cases pass.
+  - `[medium]` `[patch]` SV1 — Proxy service ownership conditions lack independent coverage — Pre-verified gap: proxy tests cover an anonymous owned container and matching volume, so removal of service-label or volume-label/time comparisons would escape detection. Add registered-resource label/replacement cases with no forwarded mutations. Applied: HTTP-surface proxy tests send registered service start/stop/delete and volume deletes after label/creation-time changes; all return 403 with zero forwarded mutations.
+  - `[medium]` `[patch]` SV2 — Nil-returning callback cancellation lacks coverage — Pre-verified gap: tests return explicit context errors but never cancel during a nil-returning readiness callback. Cover readiness-stage failure, cancellation identity and retained resource proof. Applied: A nil-returning readiness callback cancels its parent; the passing case checks readiness-stage context.Canceled and retained acquired ID.
+  - `[medium]` `[patch]` SE1 — Expanded ADD source bypasses input verification — An ARG URL followed by ADD $URL contains no URL on the ADD physical line, so Docker can fetch unverified remote bytes despite exact context checksums. Reject ADD in the conservative subset before contacting Docker; supplied context inputs remain available through COPY. Applied: All ADD instructions are rejected before Docker acquisition in the conservative subset; local ADD and ARG URL/ADD $URL regression cases pass. COPY remains supported for validated context files.
+  - `[false]` `[reject]` SI1 — Teardown and failure aggregation remain caller-composed — carried from FI1/FI2: explicit Session/Cleanup calls retain both errors; automatic scenario closure is not required of StartFixture/InvokeSession. The repeated boundary observation does not establish a lost failure.
+  - `[false]` `[reject]` SI2 — Readiness tests use a separately opened local listener — carried from FI3: offline endpoint/callback tests intentionally do not claim real Docker fixture-to-host-network acceptance, which remains an explicit-suite verification boundary.
+  - `[false]` `[reject]` SI3 — Full Docker lifecycle is not exercised by helper/proxy tests — carried from FI4/FI5: controlled protocol/ownership tests and captured-process composition cover this support layer; no live complete service guarantee is claimed.
+  - `[false]` `[reject]` SI4 — No real-engine execution entry point is added — carried from FI6: NewSession fails unavailable prerequisites; explicit suite execution and its end-to-end acceptance are separate integration work, not falsely reported as completed here.
+  - `[medium]` `[patch]` SR1 — Repeated long secrets expose a partial tail after output shrinkage — Root verification found that bounded raw capture plus later redaction can shrink earlier long secrets enough to display an incomplete configured-secret prefix at the raw capture end. Withhold a possible incomplete secret suffix when input was discarded before formatting; cover repeated long secrets in invocation output. Applied: Invocation capture redacts complete values first, then withholds a trailing proper secret prefix if raw bytes were discarded, before UTF-8 normalization. Repeated-long-secret and overlapping-secret cases pass.
+
 ## Design Notes
 
 Fixture inputs are suite-owned. Accept a fully qualified image reference pinned by an immutable `sha256` digest (optionally with a tag); reject tag-only references including `latest`. For builds, require a deterministic content manifest with SHA-256 checksums for the Dockerfile, every static context file, and each downloaded build or seed input; require digest-pinned base images and verify downloaded bytes against supplied checksums. Reject missing, malformed or mismatched pins and checksums before any Docker acquisition, rather than fetching an unverified input during a Docker build. Hash the exact validated context passed to the builder; refuse missing, extra or changed inputs. Dynamic generated seed data may be supplied at execution time when its exact bytes are hashed and safe identity metadata is retained; do not record secrets or seed contents. Fixture `Image` records declared and resolved image identities; `Fixture` records name and bounded redacted logs; safe manifest/checksum metadata belongs in existing `Diagnostic.Details`. Use existing diagnostic kinds: `pull`, `fixture_build`, `readiness`, `cleanup`, and `execution` with explicit seed-stage message/details for seed errors. No new v1 JSON kinds or fields. Pull/build image cache entries are shared: do not assume exclusive ownership or delete unproven images.
@@ -192,16 +216,31 @@ session endpoints, stricter fixture ports/parser directives and a pre-start engi
 check. Regression cases now independently cover cleanup labels and persisted
 service definitions after catalogue retirement/change or snapshot failure.
 
-Follow-up review recommendation: **true**. This is a follow-up pass, so the
-recommendation is based only on its one high patched group, not on medium patch
-volume. Specific remaining review risk: the newly added ownership checks before
-proxy mutations and unresolved-create handling pass regression/full/race checks
-but have not been independently reviewed in their patched form. Re-dispatch this
-done spec for another review if approved at the completion checkpoint. The prior
-build-ID/cancellation review risk has been examined by this pass.
+The second approved follow-up examined the proxy ownership checks and unresolved
+create handling. It reported 17 observations; root verification added one bounded
+redaction case. All 18 received individual dispositions above: medium 12, false 6,
+and no high/low/maybe-false findings. Twelve medium patch groups were fixed; no
+items were deferred. The rejected observations concerned already reported create
+uncertainty, a RUN flag that the selected legacy builder refuses, and four carried
+caller-composition/offline-acceptance observations.
+
+The final fixes restrict proxy routes and actual create mounts, validate named
+create labels before mutation, preserve guarded kill(SIGINT) and anonymous-volume
+compatibility, verify the engine before fixture logs, validate full image IDs,
+reject ADD expansions, separate/redact Docker log streams and mark truncation.
+Both fixture and invocation capture now protect incomplete known-secret tails
+after repeated replacements shrink prior text. Proxy tests exercise changed
+ownership and unsafe mounts at HTTP boundaries with zero physical mutations;
+fixture tests cover cancellation even when readiness returns nil.
+
+Follow-up review recommendation: **false**. This follow-up patched high 0,
+medium 12, low 0 groups. Under the follow-up rule, medium patch volume does not
+trigger another review. The previously named high-risk ownership patch has now
+received an independent review, its confirmed gaps are fixed, and this work has
+converged. Stop at the accepted completion checkpoint before story 4.
 
 Final verification:
-- `go test -count=1 ./internal/e2e` with a Ginkgo JSON report — **218 passed, zero skips** after follow-up fixes.
+- `go test -count=1 ./internal/e2e` with a Ginkgo JSON report — **234 passed, zero skips** after the second follow-up fixes.
 - `go test ./...` — passed, using only offline/local fake engines.
 - `go test -race -count=1 ./internal/e2e` — passed.
 - `go run ./tools/catalogue-compat` — catalogue descriptors and cross-app resources valid.
@@ -228,3 +267,6 @@ must then reject the bind. Docker provides no atomic ownership-conditional named
 volume deletion: labels and creation identity are rechecked before deletion, but
 an external replacement inside that final API race cannot be excluded atomically.
 Shared image cache entries are retained.
+A daemon may finish a create after transport cancellation without returning its
+identity. Such unresolved acquisition is reported as failure; teardown does not
+guess an ID or claim that an unidentified resource was removed.

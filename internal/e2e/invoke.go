@@ -202,8 +202,8 @@ func (c *Checkout) invoke(ctx context.Context, opt InvocationOptions, session *S
 			observations[i].Err = fmt.Errorf("%s", clean(observations[i].Err.Error()))
 		}
 	}
-	p.Stdout = stdout.redacted(clean)
-	p.Stderr = stderr.redacted(clean)
+	p.Stdout = stdout.redacted(ordered)
+	p.Stderr = stderr.redacted(ordered)
 	if cmd.ProcessState != nil {
 		n := cmd.ProcessState.ExitCode()
 		if n >= 0 {
@@ -255,6 +255,7 @@ const streamLimit = 1 << 20
 type cappedOutput struct {
 	buf       bytes.Buffer
 	truncated bool
+	dropped   bool
 	lookahead int
 }
 
@@ -273,11 +274,35 @@ func (c *cappedOutput) Write(p []byte) (int, error) {
 	}
 	if n > remaining {
 		c.truncated = true
+		c.dropped = true
 	}
 	return n, nil
 }
-func (c *cappedOutput) redacted(clean func(string) string) string {
-	s := clean(c.buf.String())
+func (c *cappedOutput) redacted(secrets []string) string {
+	pairs := make([]string, 0, len(secrets)*2)
+	for _, secret := range secrets {
+		if secret != "" {
+			pairs = append(pairs, secret, "[REDACTED]")
+		}
+	}
+	raw := strings.NewReplacer(pairs...).Replace(c.buf.String())
+	if c.dropped {
+		longest := 0
+		for _, secret := range secrets {
+			max := len(secret) - 1
+			if max > len(raw) {
+				max = len(raw)
+			}
+			for n := max; n > longest; n-- {
+				if strings.HasSuffix(raw, secret[:n]) {
+					longest = n
+					break
+				}
+			}
+		}
+		raw = raw[:len(raw)-longest]
+	}
+	s := strings.ToValidUTF8(raw, "�")
 	if len(s) > streamLimit {
 		s = strings.ToValidUTF8(s[:streamLimit], "�")
 	}
