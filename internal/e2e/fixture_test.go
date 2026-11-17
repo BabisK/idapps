@@ -73,7 +73,7 @@ var _ = Describe("fixture execution", func() {
 			case "/info":
 				infoCount++
 				body = `{"ID":"engine"}`
-				if (failure == "engine" && infoCount > 1) || (failure == "engine before start" && infoCount > 2) {
+				if (failure == "engine" && infoCount > 1) || (failure == "engine before start" && infoCount > 2) || (failure == "engine before logs" && infoCount > 3) {
 					body = `{"ID":"other"}`
 				}
 			case "/images/create":
@@ -106,15 +106,18 @@ var _ = Describe("fixture execution", func() {
 					break
 				}
 				var first, second [8]byte
-				first[0], second[0] = 1, 2
+				first[0], second[0] = 1, 1
 				binary.BigEndian.PutUint32(first[4:], 3)
 				binary.BigEndian.PutUint32(second[4:], 9)
 				body = string(first[:]) + "sec" + string(second[:]) + "ret value"
 			default:
 				if strings.HasPrefix(r.URL.Path, "/images/") {
-					imageID := "sha256:resolved"
+					imageID := "sha256:" + strings.Repeat("c", 64)
 					if strings.Contains(r.URL.Path, buildID) {
 						imageID = buildID
+					}
+					if failure == "invalid image ID" {
+						imageID = "sha256:short"
 					}
 					body = fmt.Sprintf(`{"Id":%q}`, imageID)
 				}
@@ -145,12 +148,12 @@ var _ = Describe("fixture execution", func() {
 		Expect(seeded).To(BeTrue())
 		Expect(ready).To(BeTrue())
 		Expect(out.Endpoint).To(Equal(endpoint))
-		Expect(createBody["Image"]).To(Equal("sha256:resolved"))
+		Expect(createBody["Image"]).To(Equal("sha256:" + strings.Repeat("c", 64)))
 		hostConfig := createBody["HostConfig"].(map[string]any)
 		bindings := hostConfig["PortBindings"].(map[string]any)["8080/tcp"].([]any)
 		Expect(bindings[0]).To(Equal(map[string]any{"HostIp": "127.0.0.1", "HostPort": ""}))
 		Expect(out.Fixture.Logs).To(Equal("[REDACTED] value"))
-		Expect(*out.Fixture.Images[0].Resolved).To(Equal("sha256:resolved"))
+		Expect(*out.Fixture.Images[0].Resolved).To(Equal("sha256:" + strings.Repeat("c", 64)))
 		Expect(session.containers).To(HaveKey("fixture-id"))
 	})
 	It("cleans the acquired container after a seed failure", func() {
@@ -250,6 +253,46 @@ var _ = Describe("fixture execution", func() {
 		Expect(err).To(HaveOccurred())
 		Expect(requests).To(BeEmpty())
 	})
+	It("does not read logs from a replacement engine", func() {
+		failure = "engine before logs"
+		_, err := session.StartFixture(context.Background(), spec)
+		Expect(err).To(HaveOccurred())
+		Expect(requests).NotTo(ContainElement("GET /containers/fixture-id/logs"))
+	})
+	It("rejects an incomplete inspected image ID before creating a container", func() {
+		failure = "invalid image ID"
+		_, err := session.StartFixture(context.Background(), spec)
+		Expect(err).To(HaveOccurred())
+		Expect(requests).NotTo(ContainElement("POST /containers/create"))
+	})
+	It("reports a cancelled context when readiness returns nil", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		spec.Ready = func(context.Context, string) error { cancel(); return nil }
+		_, err := session.StartFixture(ctx, spec)
+		Expect(errors.Is(err, context.Canceled)).To(BeTrue())
+		var stageErr *FixtureError
+		Expect(errors.As(err, &stageErr)).To(BeTrue())
+		Expect(stageErr.Stage).To(Equal("readiness"))
+		Expect(session.containers).To(HaveKey("fixture-id"))
+	})
+	It("rejects a variable URL in ADD before Docker acquisition", func() {
+		spec.Image = ""
+		spec.BuildInputs = map[string][]byte{"Dockerfile": []byte("FROM scratch\nARG URL=https://example.invalid/input\nADD $URL /input\n")}
+		sum := sha256.Sum256(spec.BuildInputs["Dockerfile"])
+		spec.Checksums = map[string]string{"Dockerfile": fmt.Sprintf("%x", sum)}
+		_, err := session.StartFixture(context.Background(), spec)
+		Expect(err).To(HaveOccurred())
+		Expect(requests).To(BeEmpty())
+	})
+	It("rejects ADD before Docker acquisition", func() {
+		spec.Image = ""
+		spec.BuildInputs = map[string][]byte{"Dockerfile": []byte("FROM scratch\nADD local.tar /\n")}
+		sum := sha256.Sum256(spec.BuildInputs["Dockerfile"])
+		spec.Checksums = map[string]string{"Dockerfile": fmt.Sprintf("%x", sum)}
+		_, err := session.StartFixture(context.Background(), spec)
+		Expect(err).To(HaveOccurred())
+		Expect(requests).To(BeEmpty())
+	})
 	It("reports deferred log failures", func() {
 		failure = "logs"
 		out, err := session.StartFixture(context.Background(), spec)
@@ -307,8 +350,8 @@ var _ = Describe("fixture log evidence", func() {
 		binary.BigEndian.PutUint32(header[4:], uint32(len(data)))
 		return append(header[:], []byte(data)...)
 	}
-	It("redacts secrets split across Docker stdout and stderr frames", func() {
-		raw := append(frame(1, "before sec"), frame(2, "ret after")...)
+	It("redacts secrets split across Docker frames on one stream", func() {
+		raw := append(frame(1, "before sec"), frame(1, "ret after")...)
 		logs, err := fixtureLogs(bytes.NewReader(raw), []string{"secret"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(logs).To(Equal("before [REDACTED] after"))
@@ -321,6 +364,48 @@ var _ = Describe("fixture log evidence", func() {
 		Expect(logs).NotTo(ContainSubstring("sec"))
 		Expect(len(logs)).To(BeNumerically("<=", 64<<10))
 	})
+	It("redacts a secret split by an interleaved frame on the other stream", func() {
+		raw := append(frame(1, "sec"), frame(2, "noise")...)
+		raw = append(raw, frame(1, "ret")...)
+		logs, err := fixtureLogs(bytes.NewReader(raw), []string{"secret"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(logs).To(Equal("[REDACTED]\nnoise"))
+	})
+	It("marks truncation and withholds a partial secret at the end", func() {
+		raw := strings.Repeat("x", 64<<10) + "sec"
+		logs, err := fixtureLogs(strings.NewReader(raw), []string{"secret"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(logs).To(ContainSubstring("[logs truncated]"))
+		Expect(logs).NotTo(ContainSubstring("sec"))
+	})
+	It("redacts complete overlapping secrets at a truncated boundary", func() {
+		secret := "aba"
+		raw := strings.Repeat("x", (64<<10)-3) + secret + strings.Repeat("x", 100)
+		logs, err := fixtureLogs(strings.NewReader(raw), []string{secret})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(logs).NotTo(ContainSubstring("aba"))
+		Expect(logs).NotTo(ContainSubstring("xxab"))
+		Expect(logs).To(ContainSubstring("[logs truncated]"))
+	})
+	DescribeTable("marks truncation without leaking a long secret prefix after earlier replacements", func(framed bool) {
+		secret := strings.Repeat("secret-value-", 24)
+		prefix := secret[:100]
+		retained := (64 << 10) + len(secret)
+		if !framed {
+			retained++
+		}
+		earlier := strings.Repeat(secret, 100)
+		payload := earlier + strings.Repeat("x", retained-len(earlier)-len(prefix)) + prefix + secret[100:] + "tail"
+		var source io.Reader = strings.NewReader(payload)
+		if framed {
+			source = bytes.NewReader(frame(1, payload))
+		}
+		logs, err := fixtureLogs(source, []string{secret})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(logs).To(ContainSubstring("[logs truncated]"))
+		Expect(logs).To(ContainSubstring("[REDACTED]"))
+		Expect(logs).NotTo(ContainSubstring(prefix))
+	}, Entry("plain output", false), Entry("framed output", true))
 	It("preserves and redacts plain TTY output", func() {
 		logs, err := fixtureLogs(strings.NewReader("plain secret"), []string{"secret"})
 		Expect(err).NotTo(HaveOccurred())

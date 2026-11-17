@@ -200,7 +200,7 @@ func (s *Session) StartFixture(ctx context.Context, spec FixtureSpec) (out Fixtu
 	}
 	err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&imageInfo)
 	resp.Body.Close()
-	if err != nil || imageInfo.ID == "" || (building && imageInfo.ID != imageRef) {
+	if err != nil || !strings.HasPrefix(imageInfo.ID, "sha256:") || !hex64.MatchString(strings.TrimPrefix(imageInfo.ID, "sha256:")) || (building && imageInfo.ID != imageRef) {
 		return fail("image inspection", DiagnosticExecution, fmt.Errorf("missing resolved image identity"))
 	}
 	out.Fixture.Images[0].Resolved = &imageInfo.ID
@@ -224,7 +224,11 @@ func (s *Session) StartFixture(ctx context.Context, spec FixtureSpec) (out Fixtu
 	defer func() {
 		logCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		resp, err := s.fixtureRequest(logCtx, http.MethodGet, "/containers/"+url.PathEscape(createdID)+"/logs?stdout=1&stderr=1&tail=200", nil, "")
+		err := s.sameEngine(logCtx)
+		var resp *http.Response
+		if err == nil {
+			resp, err = s.fixtureRequest(logCtx, http.MethodGet, "/containers/"+url.PathEscape(createdID)+"/logs?stdout=1&stderr=1&tail=200", nil, "")
+		}
 		if err == nil {
 			var logs string
 			logs, err = fixtureLogs(resp.Body, spec.Redact)
@@ -286,7 +290,7 @@ func (s *Session) StartFixture(ctx context.Context, spec FixtureSpec) (out Fixtu
 	return out, nil
 }
 
-func fixtureRedactor(secrets []string) func(string) string {
+func fixtureRawRedactor(secrets []string) func(string) string {
 	sorted := append([]string(nil), secrets...)
 	sort.Slice(sorted, func(i, j int) bool { return len(sorted[i]) > len(sorted[j]) })
 	pairs := []string{}
@@ -296,7 +300,12 @@ func fixtureRedactor(secrets []string) func(string) string {
 		}
 	}
 	r := strings.NewReplacer(pairs...)
-	return func(s string) string { return strings.ToValidUTF8(r.Replace(s), "�") }
+	return r.Replace
+}
+
+func fixtureRedactor(secrets []string) func(string) string {
+	raw := fixtureRawRedactor(secrets)
+	return func(s string) string { return strings.ToValidUTF8(raw(s), "�") }
 }
 func (s *Session) fixtureRequest(ctx context.Context, method, endpoint string, body io.Reader, contentType string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, "http://docker"+endpoint, body)
@@ -398,8 +407,8 @@ func validateDockerfile(inputs map[string][]byte) error {
 		if (strings.EqualFold(fields[0], "COPY") || strings.EqualFold(fields[0], "ADD")) && strings.Contains(strings.ToLower(line), "--from") {
 			return fmt.Errorf("COPY/ADD --from is unsupported")
 		}
-		if strings.EqualFold(fields[0], "ADD") && (strings.Contains(line, "://") || strings.Contains(line, "git@")) {
-			return fmt.Errorf("remote ADD is unsupported")
+		if strings.EqualFold(fields[0], "ADD") {
+			return fmt.Errorf("ADD is unsupported")
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -468,10 +477,11 @@ func fixtureCreateID(r io.Reader, register func(string) error) (string, error) {
 	return id, err
 }
 
-// fixtureLogs decodes Docker's non-TTY stream before redacting, so a secret
-// split across frames is treated as one string. Plain TTY logs are supported.
+// fixtureLogs decodes and redacts each Docker stream independently. A marker
+// makes truncation visible, and partial secret suffixes never enter evidence.
 func fixtureLogs(source io.Reader, secrets []string) (string, error) {
 	const logLimit = 64 << 10
+	const marker = "\n[logs truncated]"
 	extra := 0
 	for _, secret := range secrets {
 		if len(secret) > extra {
@@ -479,24 +489,27 @@ func fixtureLogs(source io.Reader, secrets []string) (string, error) {
 		}
 	}
 	limit := logLimit + extra
-	// Bound framing overhead as well as retained payload.
-	input := &io.LimitedReader{R: source, N: int64(limit) + 4<<20}
+	input := &io.LimitedReader{R: source, N: int64(limit) + (4 << 20)}
 	reader := bufio.NewReader(input)
 	header, peekErr := reader.Peek(8)
 	framed := peekErr == nil && (header[0] == 1 || header[0] == 2) && header[1] == 0 && header[2] == 0 && header[3] == 0
-	var data []byte
+	var streams [2]bytes.Buffer
+	truncated := false
 	if !framed {
-		var err error
-		data, err = io.ReadAll(io.LimitReader(reader, int64(limit)))
-		if err != nil {
+		n, err := io.CopyN(&streams[0], reader, int64(limit)+1)
+		if err != nil && err != io.EOF {
 			return "", err
 		}
+		truncated = n > int64(limit)
 	} else {
-		var buffer bytes.Buffer
-		for buffer.Len() < limit {
+		total := 0
+		for {
 			var frame [8]byte
 			_, err := io.ReadFull(reader, frame[:])
 			if err == io.EOF {
+				if input.N == 0 {
+					truncated = true
+				}
 				break
 			}
 			if err != nil {
@@ -506,23 +519,50 @@ func fixtureLogs(source io.Reader, secrets []string) (string, error) {
 				return "", fmt.Errorf("invalid Docker log frame header")
 			}
 			size := int64(binary.BigEndian.Uint32(frame[4:]))
-			remaining := int64(limit - buffer.Len())
+			remaining := int64(limit - total)
 			count := size
 			if count > remaining {
 				count = remaining
+				truncated = true
 			}
-			if _, err := io.CopyN(&buffer, reader, count); err != nil {
+			if _, err := io.CopyN(&streams[frame[0]-1], reader, count); err != nil {
 				return "", fmt.Errorf("truncated Docker log frame: %w", err)
 			}
-			if count < size {
+			total += int(count)
+			if truncated {
 				break
 			}
 		}
-		data = buffer.Bytes()
 	}
-	logs := fixtureRedactor(secrets)(string(data))
-	if len(logs) > logLimit {
-		logs = strings.ToValidUTF8(logs[:logLimit], "�")
+	redact := func(data string) string {
+		// Replace complete secrets first so overlapping suffixes cannot expose them.
+		data = fixtureRawRedactor(secrets)(data)
+		longest := 0
+		for _, secret := range secrets {
+			for n := 1; n < len(secret) && n <= len(data); n++ {
+				if n > longest && strings.HasSuffix(data, secret[:n]) {
+					longest = n
+				}
+			}
+		}
+		if truncated && longest > 0 {
+			data = data[:len(data)-longest] + "[REDACTED]"
+		}
+		return strings.ToValidUTF8(data, "�")
+	}
+	logs := redact(streams[0].String())
+	if streams[1].Len() != 0 {
+		if logs != "" {
+			logs += "\n"
+		}
+		logs += redact(streams[1].String())
+	}
+	if len(logs) > logLimit-len(marker) {
+		truncated = true
+		logs = strings.ToValidUTF8(logs[:logLimit-len(marker)], "�")
+	}
+	if truncated {
+		logs += marker
 	}
 	return logs, nil
 }

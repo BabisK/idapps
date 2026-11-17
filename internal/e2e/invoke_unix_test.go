@@ -590,6 +590,26 @@ var _ = Describe("bounded subprocess safety", func() {
 		Expect(p.Stdout).NotTo(ContainSubstring("private"))
 		Expect(p.Stdout).To(HaveSuffix("[output truncated]"))
 	})
+	It("withholds a partial secret at the raw capture boundary after earlier secrets shrink", func() {
+		secret := strings.Repeat("s", 5000) + "z"
+		output := strings.Repeat(secret, (streamLimit+len(secret))/len(secret)+2)
+		var captured cappedOutput
+		captured.lookahead = len(secret)
+		_, err := captured.Write([]byte(output))
+		Expect(err).NotTo(HaveOccurred())
+		result := captured.redacted([]string{secret})
+		Expect(result).To(ContainSubstring("[REDACTED]"))
+		Expect(result).NotTo(ContainSubstring(strings.Repeat("s", 100)))
+		Expect(result).To(HaveSuffix("[output truncated]"))
+	})
+	It("redacts complete secrets even when their suffix is also a secret prefix", func() {
+		secret := "aba"
+		var captured cappedOutput
+		captured.lookahead = len(secret)
+		_, err := captured.Write([]byte(strings.Repeat(secret, (streamLimit+len(secret))/len(secret)+2)))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(captured.redacted([]string{secret})).NotTo(ContainSubstring("ab"))
+	})
 	It("stops descendants on cancellation", func() {
 		dir := GinkgoT().TempDir()
 		state := newTestIsolation(dir)
