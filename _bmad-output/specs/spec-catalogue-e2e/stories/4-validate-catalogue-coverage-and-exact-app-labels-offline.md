@@ -5,7 +5,7 @@ created: '2026-11-17'
 status: 'done'
 baseline_revision: 'd3583e5ee9215742279fe8c278d71383df139e5c'
 review_loop_iteration: 0
-followup_review_recommended: true
+followup_review_recommended: false
 context: []
 warnings: [oversized]
 deferred: []
@@ -87,6 +87,26 @@ deferred: []
   - `[false]` `[reject]` I4 — Duplicate identical labels violate literal occurrence cardinality — The approved test contract and AD-7 require one matching app identity; Ginkgo labels have set semantics. Distinct effective identities are checked and outermost placement is required, so repeating the same literal is not conflicting identity. Unknown/different values still fail.
   - `[false]` `[reject]` I5 — Structural It discovery does not prove meaningful functional assertions — The implementation and intent contract explicitly describe structural coverage and prohibit inferring correctness from descriptions. Functional suite review/runtime evidence belongs to app/execution stories; the synthetic empty bodies are test fixtures and are never reported as real app success.
 
+### 2026-11-17 — Follow-up review pass
+- verdicts: 15 findings — high 0, medium 5, low 4, false 6, maybe-false 0
+- findings:
+  - `[medium]` `[patch]` FV1 — Canonical bootstrap marker lacks a negative consumer case — Pre-verified gap: the absent-bootstrap test produces no report, so it does not exercise an otherwise conforming direct RunSpecs report without the marker. Add that actual discovery case and require marker rejection. Applied: A real direct RunSpecs suite now produces an otherwise conforming report and is rejected specifically for its missing canonical marker.
+  - `[medium]` `[patch]` FB1 — Checkout aliases disagree with physical suite paths — Only filepath.Abs normalizes root, while Go/Ginkgo can report the physical directory. Canonicalize the checkout root before deriving layout/report identities, preserving rejection of symlinks inside the suite layout. Applied: The checkout root is resolved through EvalSymlinks before inventory and expected report paths; a checkout-alias regression passes while internal suite symlinks remain rejected.
+  - `[low]` `[patch]` FB2 — Symlink test setup can fail for unprivileged Windows users — The checker test assumes symlink creation succeeds on every host. Handle unsupported Windows setup explicitly without skipping genuine validation failures on supported hosts. Applied: Symlink setup skips only known unsupported/permission Windows failures; supported platforms retain the validation assertion.
+  - `[medium]` `[patch]` FB3 — Contributor command example omits cache bypass and scope — Documentation explains opt-in but lacks the approved count=1, package-and-exact-label, fail-on-empty command. Add the concrete command for a conforming supplied suite; do not imply current missing suites can run successfully. Applied: The contributor guide now shows opt-in, count=1, the exact psql package/label and fail-on-empty, explicitly conditioned on supplying a conforming suite.
+  - `[low]` `[patch]` FB4 — Report size boundary lacks regression coverage — The 16 MiB reader guard is present but unexercised at the exact boundary. Add direct regular-report cases accepting the limit and rejecting one extra byte to protect the rewritten reader. Applied: Direct regular-file cases accept exactly 16 MiB and reject one extra byte.
+  - `[low]` `[patch]` FB5 — Symlink reports lack a rejection case — Suite-directory symlink and FIFO cases do not exercise a report path aliasing a regular file. Add a direct report-reader regression, with supported-platform setup. Applied: A symlink to an otherwise regular report is directly rejected.
+  - `[medium]` `[patch]` FB6 — Compilation barrier is not tested across multiple apps — Every synthetic checkout has one app, so interleaving each compilation with discovery would escape current tests. Add two packages with a discovery sentinel and a separate compilation failure; then repair the package to prove dynamic sorted two-app inventory. Applied: A two-app case proves no discovery starts while another app fails compilation; after repair both apps are discovered in sorted order.
+  - `[medium]` `[patch]` FE1 — Root/ancestor symlink aliases produce false mismatches — Same verified root cause as FB1: resolve checkout aliases before computing expected package/report paths. Applied: The same canonical-root correction and checkout-alias regression resolve this duplicate root cause.
+  - `[low]` `[reject]` FE2 — Non-Linux descendants may survive cancellation — carried from B4: the existing !linux process helper remains a no-op; WaitDelay bounds return, and the initial verified lane is Linux. Full non-Linux process-tree management is more than a direct correction for a rare low-impact boundary, already documented.
+  - `[false]` `[reject]` FI1 — Real catalogue completeness is not established by synthetic cases — carried from I3: the actual command rejects exactly all 22 missing suites. It provides a completeness mechanism without claiming a passing current checkout; later suite stories supply real coverage.
+  - `[false]` `[reject]` FI2 — Side effects outside execution callbacks are not suppressed — carried from I2: conforming suites forbid fixture/network activity in initialization, registration, bootstrap-before-helper and reporting. Supported BeforeSuite/BeforeEach/It suppression is now directly exercised; no arbitrary-code sandbox is claimed.
+  - `[false]` `[reject]` FI3 — Other Go entry points are not independently inventoried — Canonical Ginkgo suites register their complete scenario tree during initialization and use TestCatalogueE2E to run it. Dynamic registration in separate custom entry points violates that supported convention and the Ginkgo-only authoring contract; compilation still includes all package sources. The checker does not claim to inventory arbitrary testing programs.
+  - `[false]` `[reject]` FI4 — Report marker does not cryptographically prove bootstrap provenance — The marker is a conformance signal validated with the report, not an attestation against suite code deliberately forging files. Arbitrary contributor Go code can forge assertions as well; the documented trusted-author boundary does not promise independent execution attestation.
+  - `[false]` `[reject]` FI5 — Empty synthetic bodies do not establish functional assertions — carried from I5: synthetic bodies verify structural discovery only. Functional assertion quality and actual Docker behavior are explicitly outside this checker evidence and belong to later execution/app stories.
+  - `[false]` `[reject]` FI6 — Go environment controls do not sandbox arbitrary initialization effects — carried from I2: offline Go resolution is controlled and tested, while forbidden fixture/network code in initialization/report hooks remains outside the conforming authoring contract. No stronger sandbox guarantee is made.
+
+
 ## Design Notes
 
 Use the app directory/import path, not the Go package identifier (hyphenated app names need legal Go identifiers). Count distinct effective `app:` identities; repeated copies of the same identity are harmless, but a matching identity must occur on the outermost behavior container. Suite-level or leaf-only labels do not substitute for the required inherited container label. Other labels coexist normally. Discovery cannot establish meaningful functional assertions or detect a runtime Skip inside a body it intentionally does not execute; author review and story 6's execution gate own those checks.
@@ -109,8 +129,8 @@ Use fresh report paths and package execution directories, inspect report suite p
 Status: done
 Branch: `feat/catalogue-e2e`
 Implementation baseline: `d3583e5ee9215742279fe8c278d71383df139e5c`
-Checkpoint: Story 4 has no spec or done checkpoint; the caller may continue its
-recommended follow-up review without requesting approval.
+Checkpoint: Story 4 has no spec or done checkpoint; its follow-up review has
+converged and the caller may continue story 5 without requesting approval.
 
 Implemented catalogue-driven structural inventory, native compilation and complete
 Ginkgo dry-run discovery with a canonical opt-in bootstrap and offline command.
@@ -142,13 +162,26 @@ concerned later execution-gate wiring, forbidden arbitrary initializer effects,
 staged real-suite delivery, Ginkgo identity-set semantics and functional assertions
 that structural discovery does not claim to establish. Exact reasons are above.
 
-Follow-up review recommendation: **true**. Patched groups: high 0, medium 5, low 2.
-Specific remaining review risk: the new offline private-routing/GOENV controls and
-nonregular-report opening/cancellation safeguards pass full and targeted checks
-but their patched forms have not yet received independent review.
+The follow-up pass individually triaged 15 additional findings: medium 5, low 4,
+false 6. Seven patch groups (medium 4, low 3) were applied; none deferred. Root
+aliases now resolve to physical checkout paths, Windows symlink test setup handles
+known unsupported hosts, and the contributor command includes uncached exact
+scope and fail-on-empty. New regressions cover the canonical marker, report size
+and symlink boundaries, and the all-app compilation barrier. Both root-alias
+findings share one patch group. The carried non-Linux process-tree limitation
+retains its rejection; six intent observations concern staged real-suite delivery,
+forbidden arbitrary initializer effects, noncanonical Go entry points, report
+forgery outside the trusted-author model, functional assertion quality and Go
+controls that do not claim arbitrary-code sandboxing. Each reason is logged above.
+Across both passes: 28 findings, high 0, medium 10, low 7, false 11.
+
+Follow-up review recommendation: **false**. This follow-up pass patched high 0,
+medium 4 and low 3 groups. No high-severity patch remains; the prior environment
+and report-reader changes received independent review. The workflow's follow-up
+convergence rule is satisfied.
 
 Final verification:
-- `go test -count=1 ./internal/e2e` with a Ginkgo report — **263 passed, zero skips**.
+- `go test -count=1 ./internal/e2e` with a Ginkgo report — **268 passed, zero skips**.
 - `go test -count=1 ./tools/catalogue-coverage` with a separate report — **1 passed, zero skips**.
 - `go test ./...` — passed; existing opt-in Docker integration remains inactive.
 - `go test -race -count=1 ./internal/e2e ./tools/catalogue-coverage` — passed.
@@ -161,14 +194,14 @@ Matrix audit against the passing reports:
 
 | Row | Passing behavior evidence |
 | --- | --- |
-| Valid inventory | Bootstrap discovery returns sorted scenario names; synthetic command reports the app/package without fixture effects. |
+| Valid inventory | Bootstrap discovery returns sorted scenario names; two-app inventory is sorted, checkout aliases work, and synthetic commands preserve fixture suppression. |
 | Invalid catalogue | Metadata validation fails before compilation. |
 | Missing/orphan | Deterministic missing/orphan diagnostics; real checkout reports all 22 missing suites. |
-| Unusable suite | Bad compilation, absent bootstrap and zero-It cases fail. |
+| Unusable suite | Bad compilation, absent bootstrap, direct RunSpecs without the canonical marker and zero-It cases fail; all packages compile before any discovery. |
 | App labels | Wrong, conflicting and leaf-only identities fail; repeated same identity plus descriptive labels passes. |
 | Hidden coverage | Inherited focus, pending and XDescribe cases fail. |
 | Modes/side effects | BeforeSuite/BeforeEach/body sentinels remain absent for ordinary/discovery modes and appear only on explicit synthetic opt-in; conflicting modes fail. |
-| Process/report failure | Malformed/empty/multiple/mismatched reports, FIFO, compile timeout, discovery hang and parent cancellation fail boundedly. |
+| Process/report failure | Malformed/empty/multiple/mismatched reports, FIFO, report symlinks and size limits, compile timeout, discovery hang and parent cancellation fail boundedly. |
 
 Residual limits: real app suites are intentionally still missing, and no Docker
 execution or CI-enforcement acceptance is claimed. Ginkgo registration, Go

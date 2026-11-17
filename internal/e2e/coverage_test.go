@@ -2,11 +2,13 @@ package e2e
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -38,6 +40,83 @@ var _ = Describe("behavior", ` + label + `, func() { BeforeEach(func() { _ = os.
 `
 		Expect(os.WriteFile(filepath.Join(suite, "suite_test.go"), []byte(source), 0644)).To(Succeed())
 	}
+	It("accepts a checkout reached through a symlink", func() {
+		writeSuite(`Label("app:aws")`)
+		alias := filepath.Join(GinkgoT().TempDir(), "checkout")
+		createCoverageSymlink(root, alias)
+		results, err := CheckCatalogueCoverage(context.Background(), alias, time.Minute)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(results).To(HaveLen(1))
+		Expect(results[0].App).To(Equal("aws"))
+		Expect(results[0].Scenarios).To(Equal([]string{"behavior works"}))
+	})
+	It("rejects a direct RunSpecs bootstrap without the canonical marker", func() {
+		source := `package awstest
+import("testing"; . "github.com/onsi/ginkgo/v2"; . "github.com/onsi/gomega")
+func TestCatalogueE2E(t *testing.T){RegisterFailHandler(Fail); RunSpecs(t,"suite")}
+var _ = Describe("behavior",Label("app:aws"),func(){It("works",func(){})})`
+		Expect(os.WriteFile(filepath.Join(suite, "suite_test.go"), []byte(source), 0644)).To(Succeed())
+		_, err := CheckCatalogueCoverage(context.Background(), root, time.Minute)
+		Expect(err).To(MatchError(ContainSubstring("missing canonical bootstrap marker")))
+	})
+	It("checks report size limits", func() {
+		path := filepath.Join(root, "report")
+		const max = 16 * 1024 * 1024
+		Expect(os.WriteFile(path, make([]byte, max), 0600)).To(Succeed())
+		data, err := readCoverageReport(context.Background(), path)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(data).To(HaveLen(max))
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = f.Write([]byte{0})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.Close()).To(Succeed())
+		_, err = readCoverageReport(context.Background(), path)
+		Expect(err).To(MatchError(ContainSubstring("exceeds size limit")))
+	})
+	It("rejects symlinked reports", func() {
+		path := filepath.Join(root, "report")
+		Expect(os.WriteFile(path, []byte("report"), 0600)).To(Succeed())
+		alias := filepath.Join(root, "report-link")
+		createCoverageSymlink(path, alias)
+		_, err := readCoverageReport(context.Background(), alias)
+		Expect(err).To(MatchError(ContainSubstring("not a regular file")))
+	})
+	It("compiles every app before any discovery and discovers both after repair", func() {
+		sentinel := filepath.Join(root, "discovery-started")
+		GinkgoT().Setenv("DISCOVERY_SENTINEL", sentinel)
+		descriptor := filepath.Join(root, "catalogue/etcd/app.json")
+		Expect(os.MkdirAll(filepath.Dir(descriptor), 0755)).To(Succeed())
+		data, err := os.ReadFile(filepath.Join(repo, "catalogue/etcd/app.json"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(descriptor, data, 0644)).To(Succeed())
+		aws := `package awstest
+import("os"; "testing"; "github.com/BabisK/idapps/internal/e2e"; . "github.com/onsi/ginkgo/v2")
+func TestCatalogueE2E(t *testing.T){_ = os.WriteFile(os.Getenv("DISCOVERY_SENTINEL"),[]byte("started"),0600); e2e.RunCatalogueSuite(t,"suite")}
+var _ = Describe("behavior",Label("app:aws"),func(){It("works",func(){})})`
+		Expect(os.WriteFile(filepath.Join(suite, "suite_test.go"), []byte(aws), 0644)).To(Succeed())
+		etcd := filepath.Join(root, "e2e/catalogue/etcd")
+		Expect(os.MkdirAll(etcd, 0755)).To(Succeed())
+		testfile := filepath.Join(etcd, "suite_test.go")
+		Expect(os.WriteFile(testfile, []byte("package invalid\nthis is invalid"), 0644)).To(Succeed())
+		_, err = CheckCatalogueCoverage(context.Background(), root, time.Minute)
+		Expect(err).To(MatchError(ContainSubstring("etcd compilation")))
+		Expect(sentinel).NotTo(BeAnExistingFile())
+		fixed := `package etcdtest
+import("testing"; "github.com/BabisK/idapps/internal/e2e"; . "github.com/onsi/ginkgo/v2")
+func TestCatalogueE2E(t *testing.T){e2e.RunCatalogueSuite(t,"suite")}
+var _ = Describe("behavior",Label("app:etcd"),func(){It("works",func(){})})`
+		Expect(os.WriteFile(testfile, []byte(fixed), 0644)).To(Succeed())
+		results, err := CheckCatalogueCoverage(context.Background(), root, time.Minute)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(results).To(HaveLen(2))
+		Expect(results[0].App).To(Equal("aws"))
+		Expect(results[1].App).To(Equal("etcd"))
+		Expect(results[0].Scenarios).To(Equal([]string{"behavior works"}))
+		Expect(results[1].Scenarios).To(Equal([]string{"behavior works"}))
+		Expect(sentinel).To(BeAnExistingFile())
+	})
+
 	It("rejects missing and orphan suites deterministically", func() {
 		Expect(os.Remove(suite)).To(Succeed())
 		Expect(os.Mkdir(filepath.Join(root, "e2e/catalogue/orphan"), 0755)).To(Succeed())
@@ -123,7 +202,7 @@ func TestCatalogueE2E(t *testing.T) { for _,arg:=range os.Args { if strings.HasP
 	})
 	It("rejects a symlinked suite parent", func() {
 		Expect(os.RemoveAll(filepath.Join(root, "e2e/catalogue"))).To(Succeed())
-		Expect(os.Symlink(root, filepath.Join(root, "e2e/catalogue"))).To(Succeed())
+		createCoverageSymlink(root, filepath.Join(root, "e2e/catalogue"))
 		_, err := CheckCatalogueCoverage(context.Background(), root, time.Minute)
 		Expect(err).To(MatchError(ContainSubstring("symlink suite root")))
 	})
@@ -235,3 +314,12 @@ func TestCatalogueE2E(t *testing.T){_ = os.WriteFile(os.Getenv("DISCOVERY_SENTIN
 	}, Entry("phase timeout", false), Entry("parent cancellation", true))
 
 })
+
+// createCoverageSymlink skips setup only where Windows denies creating symlinks.
+func createCoverageSymlink(target, link string) {
+	err := os.Symlink(target, link)
+	if err != nil && runtime.GOOS == "windows" && (os.IsPermission(err) || errors.Is(err, syscall.Errno(1314)) || errors.Is(err, syscall.Errno(50)) || errors.Is(err, syscall.Errno(1))) {
+		Skip("symlink creation unavailable: " + err.Error())
+	}
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+}

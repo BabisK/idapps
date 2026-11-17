@@ -31,6 +31,10 @@ func CheckCatalogueCoverage(ctx context.Context, root string, timeout time.Durat
 	if err != nil {
 		return nil, err
 	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, fmt.Errorf("checkout root: %w", err)
+	}
 	cat, err := catalogue.ReadTree(filepath.Join(root, "catalogue"), "999999.0.0")
 	if err != nil {
 		return nil, fmt.Errorf("catalogue validation: %w", err)
