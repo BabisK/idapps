@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -230,6 +231,48 @@ var _ = Describe("behavior",Label("app:newapp"),func(){It("works",func(){})})`)
 		p, e := planCandidateWithCoverage(context.Background(), root, cache, 3*time.Minute, inv, SelectionRequest{Mode: "manual-all"}, check)
 		Expect(e).To(MatchError(ContainSubstring("captured checkout changed")))
 		Expect(p).To(Equal(Plan{}))
+	})
+	It("expires the overall planner deadline inside coverage", func() {
+		caller, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		reached := false
+		check := func(ctx context.Context, _ string, _ time.Duration, _ string) ([]Coverage, error) {
+			reached = true
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		start := time.Now()
+		p, e := planCandidateWithCoverage(caller, root, cache, 20*time.Second, inv, SelectionRequest{Mode: "manual-all"}, check)
+		Expect(reached).To(BeTrue())
+		Expect(e).To(MatchError(ContainSubstring("deadline exceeded")))
+		Expect(time.Since(start)).To(BeNumerically("<", 45*time.Second))
+		Expect(p).To(Equal(Plan{}))
+	})
+	It("preserves cancellation during final source inspection", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		check := func(ctx context.Context, captured string, timeout time.Duration, cache string) ([]Coverage, error) {
+			c, e := checkCatalogueCoverage(ctx, captured, timeout, cache)
+			cancel()
+			return c, e
+		}
+		p, e := planCandidateWithCoverage(ctx, root, cache, 3*time.Minute, inv, SelectionRequest{Mode: "manual-all"}, check)
+		Expect(errors.Is(e, context.Canceled)).To(BeTrue())
+		Expect(p).To(Equal(Plan{}))
+	})
+	It("keeps using the resolved cache if its alias is retargeted", func() {
+		alias := filepath.Join(GinkgoT().TempDir(), "cache")
+		createCoverageSymlink(cache, alias)
+		empty := GinkgoT().TempDir()
+		check := func(ctx context.Context, captured string, timeout time.Duration, physical string) ([]Coverage, error) {
+			Expect(os.Remove(alias)).To(Succeed())
+			createCoverageSymlink(empty, alias)
+			Expect(physical).To(Equal(cache))
+			return checkCatalogueCoverage(ctx, captured, timeout, physical)
+		}
+		p, e := planCandidateWithCoverage(context.Background(), root, alias, 3*time.Minute, inv, SelectionRequest{Mode: "manual-all"}, check)
+		Expect(e).NotTo(HaveOccurred())
+		Expect(VerifyPlan(p)).To(Succeed())
 	})
 	It("rejects source drift after captured coverage", func() {
 		check := func(ctx context.Context, captured string, timeout time.Duration, cache string) ([]Coverage, error) {

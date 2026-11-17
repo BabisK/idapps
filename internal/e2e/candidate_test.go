@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -26,6 +27,23 @@ var _ = Describe("checkout inventory", func() {
 		Expect(os.WriteFile(p, []byte("content"), 0600)).To(Succeed())
 		_, err = readFileContext(ctx, p)
 		Expect(err).To(MatchError(context.Canceled))
+	})
+	It("prioritizes cancellation over opening a missing file", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err := readFileContext(ctx, filepath.Join(root, "missing"))
+		Expect(err).To(MatchError(context.Canceled))
+	})
+	It("streams file contents in bounded chunks and stops after cancellation", func() {
+		p := filepath.Join(root, "large")
+		Expect(os.WriteFile(p, bytes.Repeat([]byte("x"), 256*1024), 0600)).To(Succeed())
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		writer := &cancelAfterWrite{cancel: cancel}
+		n, err := streamFileContext(ctx, p, writer)
+		Expect(err).To(MatchError(context.Canceled))
+		Expect(n).To(Equal(int64(32 * 1024)))
+		Expect(writer.max).To(Equal(32 * 1024))
 	})
 	It("includes ignored and untracked content, deletion, and executable mode", func() {
 		p := filepath.Join(root, "ignored")
@@ -142,4 +160,15 @@ func candidateFixture() (string, string) {
 	gitFixture(root, "add", ".")
 	gitFixture(root, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "initial")
 	return root, cache
+}
+
+type cancelAfterWrite struct {
+	cancel context.CancelFunc
+	max    int
+}
+
+func (w *cancelAfterWrite) Write(p []byte) (int, error) {
+	w.max = max(w.max, len(p))
+	w.cancel()
+	return len(p), nil
 }

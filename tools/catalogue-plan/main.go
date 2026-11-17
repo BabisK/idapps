@@ -7,6 +7,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/BabisK/idapps/internal/e2e"
@@ -49,7 +51,9 @@ func run() error {
 		}
 		invocation = e2e.Invocation{Kind: e2e.InvocationLocal, Nonce: hex.EncodeToString(b[:])}
 	}
-	plan, err := e2e.PlanCandidate(context.Background(), *root, *cache, *timeout, invocation, e2e.SelectionRequest{Mode: *event, Base: *base, Head: *head, App: *app})
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	plan, err := e2e.PlanCandidate(ctx, *root, *cache, *timeout, invocation, e2e.SelectionRequest{Mode: *event, Base: *base, Head: *head, App: *app})
 	if err != nil {
 		return err
 	}
