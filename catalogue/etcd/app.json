@@ -2,7 +2,7 @@
   "kind": "service",
   "image": {
     "repository": "gcr.io/etcd-development/etcd",
-    "tag": "v3.7.4"
+    "tag": "v3.7.5"
   },
   "network": "bridge",
   "user": {
