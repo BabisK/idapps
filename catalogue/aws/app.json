@@ -2,7 +2,7 @@
   "kind": "command",
   "image": {
     "repository": "amazon/aws-cli",
-    "tag": "2.44.5"
+    "tag": "2.44.8"
   },
   "network": "host",
   "user": {
