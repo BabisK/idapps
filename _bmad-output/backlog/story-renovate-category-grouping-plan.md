@@ -6,6 +6,7 @@ status: 'done'
 route: 'oneshot'
 review_loop_iteration: 0
 context: []
+ticket: "story-renovate-category-grouping"
 ---
 
 <frozen-after-approval reason="human-owned intent — do not modify unless human renegotiates">

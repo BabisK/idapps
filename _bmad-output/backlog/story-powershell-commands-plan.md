@@ -3,10 +3,11 @@ title: 'PowerShell command compatibility'
 type: 'feature'
 created: '2026-11-10'
 status: 'in-review'
-baseline_commit: 'b377589f72670be7acd329d5ad6a0ad04e2fba8e'
+baseline_revision: 'b377589f72670be7acd329d5ad6a0ad04e2fba8e'
 route: 'dispatch'
 review_loop_iteration: 0
 context: []
+ticket: "story-powershell-commands"
 ---
 
 <frozen-after-approval reason="human-owned intent — do not modify unless human renegotiates">
