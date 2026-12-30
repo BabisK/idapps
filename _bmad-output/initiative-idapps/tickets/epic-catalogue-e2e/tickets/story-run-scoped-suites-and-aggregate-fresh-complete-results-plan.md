@@ -3,6 +3,7 @@ title: 'Run scoped suites and aggregate fresh complete results'
 type: 'feature'
 created: '2026-11-17'
 status: 'ready-for-dev'
+baseline_revision: '433f7a407194255723f98f41e913c6f2dc1c9f00'
 review_loop_iteration: 0
 followup_review_recommended: false
 context: []
