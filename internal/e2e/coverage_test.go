@@ -22,6 +22,7 @@ var _ = Describe("offline catalogue coverage", func() {
 		Expect(ok).To(BeTrue())
 		repo = filepath.Clean(filepath.Join(filepath.Dir(file), "../.."))
 		root = GinkgoT().TempDir()
+		copyManagedSupport(repo, root)
 		for _, f := range []string{"go.mod", "go.sum", "catalogue/metadata.json", "catalogue/aws/app.json", "internal/e2e/catalogue_suite.go"} {
 			data, err := os.ReadFile(filepath.Join(repo, f))
 			Expect(err).NotTo(HaveOccurred())
@@ -76,7 +77,7 @@ var _ = Describe("behavior",Label("app:aws"),func(){It("works",func(){})})`
 		path := filepath.Join(root, "report")
 		const max = 16 * 1024 * 1024
 		Expect(os.WriteFile(path, make([]byte, max), 0600)).To(Succeed())
-		data, err := readCoverageReport(context.Background(), path)
+		data, err := ReadEvidenceFile(context.Background(), path)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(data).To(HaveLen(max))
 		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
@@ -84,7 +85,7 @@ var _ = Describe("behavior",Label("app:aws"),func(){It("works",func(){})})`
 		_, err = f.Write([]byte{0})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(f.Close()).To(Succeed())
-		_, err = readCoverageReport(context.Background(), path)
+		_, err = ReadEvidenceFile(context.Background(), path)
 		Expect(err).To(MatchError(ContainSubstring("exceeds size limit")))
 	})
 	It("rejects symlinked reports", func() {
@@ -92,7 +93,7 @@ var _ = Describe("behavior",Label("app:aws"),func(){It("works",func(){})})`
 		Expect(os.WriteFile(path, []byte("report"), 0600)).To(Succeed())
 		alias := filepath.Join(root, "report-link")
 		createCoverageSymlink(path, alias)
-		_, err := readCoverageReport(context.Background(), alias)
+		_, err := ReadEvidenceFile(context.Background(), alias)
 		Expect(err).To(MatchError(ContainSubstring("not a regular file")))
 	})
 	It("compiles every app before any discovery and discovers both after repair", func() {

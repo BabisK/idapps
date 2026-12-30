@@ -25,6 +25,7 @@ var _ = Describe("sealed planning", func() {
 		_, file, _, _ := runtime.Caller(0)
 		repo = filepath.Clean(filepath.Join(filepath.Dir(file), "../.."))
 		root = GinkgoT().TempDir()
+		copyManagedSupport(repo, root)
 		for _, f := range []string{"go.mod", "go.sum", "catalogue/metadata.json", "catalogue/aws/app.json", "internal/e2e/catalogue_suite.go"} {
 			data, e := os.ReadFile(filepath.Join(repo, f))
 			Expect(e).NotTo(HaveOccurred())

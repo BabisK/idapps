@@ -18,6 +18,7 @@ var _ = Describe("catalogue suite bootstrap", func() {
 		Expect(ok).To(BeTrue())
 		repo = filepath.Clean(filepath.Join(filepath.Dir(file), "../.."))
 		root = GinkgoT().TempDir()
+		copyManagedSupport(repo, root)
 		for _, f := range []string{"go.mod", "go.sum", "catalogue/metadata.json", "catalogue/aws/app.json", "internal/e2e/catalogue_suite.go"} {
 			data, err := os.ReadFile(filepath.Join(repo, f))
 			Expect(err).NotTo(HaveOccurred())
@@ -38,7 +39,7 @@ var _ = Describe("behavior", ` + label + `, func() { BeforeEach(func() { _ = os.
 `
 		Expect(os.WriteFile(filepath.Join(suite, "suite_test.go"), []byte(source), 0644)).To(Succeed())
 	}
-	It("discovers inherited identity without running fixtures, and executes only when opted in", func() {
+	It("discovers inherited identity offline and refuses incomplete execution flags", func() {
 		writeSuite(`Label("app:aws")`)
 		GinkgoT().Setenv("SENTINEL", sentinel)
 		GinkgoT().Setenv("GOFLAGS", "-overlay=/missing-overlay.json")
@@ -71,9 +72,10 @@ var _ = Describe("behavior", ` + label + `, func() { BeforeEach(func() { _ = os.
 		cmd.Dir = root
 		cmd.Env = append(cleanCoverageEnv(), "IDAPPS_CATALOGUE_E2E=1")
 		out, err = cmd.CombinedOutput()
-		Expect(err).NotTo(HaveOccurred(), string(out))
+		Expect(err).To(HaveOccurred())
+		Expect(string(out)).To(ContainSubstring("exact app label and fail-on-empty"))
 		for _, suffix := range []string{"-suite", "-each", "-body"} {
-			Expect(sentinel + suffix).To(BeAnExistingFile())
+			Expect(sentinel + suffix).NotTo(BeAnExistingFile())
 		}
 	})
 	It("refuses discovery without dry-run", func() {

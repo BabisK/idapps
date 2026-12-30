@@ -23,6 +23,7 @@ type Coverage struct {
 	App       string
 	Package   string
 	Scenarios []string
+	specs     []types.SpecReport
 }
 
 // CheckCatalogueCoverage validates the checkout and discovers every app suite offline.
@@ -160,7 +161,7 @@ func checkCatalogueCoverage(ctx context.Context, root string, timeout time.Durat
 		discoveryEnv := append(append([]string{}, env...), "IDAPPS_CATALOGUE_DISCOVERY=1")
 		out, runErr := coverageCommand(ctx, timeout, dir, discoveryEnv, binary, "-test.run=^TestCatalogueE2E$", "-ginkgo.dry-run", "-ginkgo.json-report="+report)
 		reportCtx, cancelReport := context.WithTimeout(ctx, timeout)
-		data, readErr := readCoverageReport(reportCtx, report)
+		data, readErr := ReadEvidenceFile(reportCtx, report)
 		cancelReport()
 		if readErr != nil {
 			problems = append(problems, fmt.Sprintf("%s discovery: missing report (%v; %v): %s", pkg, readErr, runErr, out))
@@ -208,6 +209,7 @@ func checkCatalogueCoverage(ctx context.Context, root string, timeout time.Durat
 			}
 			name := strings.Join(append(append([]string{}, s.ContainerHierarchyTexts...), s.LeafNodeText), " ")
 			c.Scenarios = append(c.Scenarios, name)
+			c.specs = append(c.specs, s)
 			labels := map[string]bool{}
 			for _, l := range r.SuiteLabels {
 				if strings.HasPrefix(l, "app:") {
@@ -304,7 +306,8 @@ func coverageBinaryName(i int) string {
 	return name
 }
 
-func readCoverageReport(ctx context.Context, path string) ([]byte, error) {
+// ReadEvidenceFile reads bounded evidence from a regular file without following a final symlink.
+func ReadEvidenceFile(ctx context.Context, path string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
