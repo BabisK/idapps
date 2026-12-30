@@ -22,7 +22,7 @@ ticket: 1
 
 ## Boundaries & Constraints
 
-**Always:** Follow CAP-1/4/6/8 and architecture AD-6/7. Support explicit validated empty selection and structurally valid unsuccessful or cancelled evidence. Treat validation as structural and relational, not as a success verdict. Preserve all evidence including failed attempts and diagnostic categories. Use Go, Ginkgo v2/Gomega, adjacent tests and offline default tests. Plans and reports are invocation-scoped; consumers cannot modify a sealed plan without invalidating its ID.
+**Always:** Follow R1/R4/R6/R8 and architecture AD-6/7. Support explicit validated empty selection and structurally valid unsuccessful or cancelled evidence. Treat validation as structural and relational, not as a success verdict. Preserve all evidence including failed attempts and diagnostic categories. Use Go, Ginkgo v2/Gomega, adjacent tests and offline default tests. Plans and reports are invocation-scoped; consumers cannot modify a sealed plan without invalidating its ID.
 
 **Never:** Implement planner, runner, coverage discovery, gate aggregation, CI, Docker/network access, catalogue modifications or production launcher changes. Do not infer success from the presence of a report, normalize away malformed data, or allow a partial rerun to reuse a prior attempt's evidence. Do not include secrets in diagnostic data.
 
@@ -41,7 +41,7 @@ ticket: 1
 
 ## Code Map
 
-- `_bmad-output/specs/spec-catalogue-e2e/SPEC.md`, `test-contract.md`, `ci-contract.md`, and `_bmad-output/planning-artifacts/architecture/architecture-idapps-2026-11-13/ARCHITECTURE-SPINE.md` — governing capabilities and AD-6/7, including fresh attempts, diagnostics and exact set equality; no gate implementation in this story.
+- `_bmad-output/initiative-idapps/archive-v6/spec-catalogue-e2e/SPEC.md`, `../test-contract.md`, `../ci-contract.md`, and `_bmad-output/initiative-idapps/architecture-idapps-2026-11-13/architecture-idapps-2026-11-13.md` — governing capabilities and AD-6/7, including fresh attempts, diagnostics and exact set equality; no gate implementation in this story.
 - `internal/catalogue/tree.go:14` and `internal/catalogue/catalogue.go:179` — existing name and strict JSON validation precedents. `validAppName` is unexported; contract must not alter production API. Actual inventory membership is a later planner responsibility.
 - `internal/catalogue/catalogue_test.go:15` and `internal/catalogue/suite_test.go:10` — Ginkgo/Gomega behavior organization and suite bootstrap.
 - `internal/update/fetch.go:22` and `internal/update/state.go:385` — `Generation.Commit` is 40 lowercase hex and `Generation.SHA256` is the 64-hex archive hash; activation verifies bytes against the hash. `state.go:525` exposes the active snapshot. Record these identities as execution evidence without changing production APIs.

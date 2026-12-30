@@ -2,7 +2,7 @@
 
 Verdict: **PASS**, with one low-severity preservation clarification. No critical or high findings; no blocker to finalization.
 
-Reviewed `ARCHITECTURE-SPINE.md` against the architecture skill's good-spine checklist, the current `SPEC-catalogue-e2e` package and repository policy. The latest user decisions are treated as binding: one generic dynamic CI matrix job per selected app, contributor execution environments outside repository scope, independent app suites and fixtures, and no cross-app dependency graph or integration guarantee.
+Reviewed `../architecture-idapps-2026-11-13.md` against the architecture skill's good-spine checklist, the current `SPEC-catalogue-e2e` package and repository policy. The latest user decisions are treated as binding: one generic dynamic CI matrix job per selected app, contributor execution environments outside repository scope, independent app suites and fixtures, and no cross-app dependency graph or integration guarantee.
 
 ## Findings
 

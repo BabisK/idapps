@@ -58,7 +58,7 @@ ticket: 5
 - `internal/e2e/process_linux.go`, `process_other.go` — existing bounded process-group support and documented non-Linux descendant limitation; reuse for Git commands with context, WaitDelay and bounded output.
 - `internal/catalogue/tree.go`, `tools/catalogue-coverage/` — semantic authority and thin Go-tool CLI/BDD patterns. Production packages remain read-only.
 - `.github/workflows/`, `renovate.json`, `main.go`, `cmd/`, `internal/`, `tools/`, `go.mod`, `go.sum` — actual shared-input roots. App-owned roots are only `catalogue/<app>/` and `e2e/catalogue/<app>/`. Prior stories 1–4 establish contracts/capture/lifecycle/discovery; runtime runner/aggregation and CI wiring are later stories.
-- `_bmad-output/specs/spec-catalogue-e2e/{SPEC.md,ci-contract.md,test-contract.md,stack.md}` and architecture AD-1/3/6/7 — complete comparison, app independence and freshness authority. No current real app suites exist: the integrated command must still fail the 22 missing suites until later stories supply them.
+- `_bmad-output/initiative-idapps/archive-v6/spec-catalogue-e2e/SPEC.md, _bmad-output/initiative-idapps/tickets/epic-catalogue-e2e/ci-contract.md, _bmad-output/initiative-idapps/tickets/epic-catalogue-e2e/test-contract.md, _bmad-output/initiative-idapps/tickets/epic-catalogue-e2e/stack.md` and architecture AD-1/3/6/7 — complete comparison, app independence and freshness authority. No current real app suites exist: the integrated command must still fail the 22 missing suites until later stories supply them.
 
 ## Tasks & Acceptance
 
@@ -161,14 +161,14 @@ actual captured content and invocation identity and uses the existing v1 seal.
 No Docker or production launcher behavior was added or changed.
 
 Files changed:
-- [selection.go](../../../../internal/e2e/selection.go) — sorted exact app ownership, manual modes, conservative fallback and documentation policy.
-- [selection_git.go](../../../../internal/e2e/selection_git.go) — sanitized bounded Git adapter, complete NUL diffs, raw tracked/index evidence and ancestry safeguards.
-- [planning.go](../../../../internal/e2e/planning.go) — captured-root prerequisites, post-discovery coherence checks and sealed plan production.
-- [candidate.go](../../../../internal/e2e/candidate.go) — canonical paths, bounded build/Git processes and cooperative traversal/read/hash/copy cancellation.
-- [coverage.go](../../../../internal/e2e/coverage.go) — explicit module cache and the pinned absolute Go compiler, preserving public coverage API.
-- Adjacent [selection tests](../../../../internal/e2e/selection_test.go), [Git tests](../../../../internal/e2e/selection_git_test.go), [planning tests](../../../../internal/e2e/planning_test.go), [candidate tests](../../../../internal/e2e/candidate_test.go) and [coverage tests](../../../../internal/e2e/coverage_test.go) — independent offline behavior evidence.
-- [command](../../../../tools/catalogue-plan/main.go), [command test](../../../../tools/catalogue-plan/main_test.go) and [Linux signal test](../../../../tools/catalogue-plan/signal_linux_test.go) — strict flags, fresh identity, JSON-only success and actual interrupted-child cleanup; successful command execution is also covered by planning tests.
-- [contributor guide](../../../../docs/catalogue-e2e.md) and this specification — planning commands, scope limits and review evidence.
+- [selection.go](../../../../../internal/e2e/selection.go) — sorted exact app ownership, manual modes, conservative fallback and documentation policy.
+- [selection_git.go](../../../../../internal/e2e/selection_git.go) — sanitized bounded Git adapter, complete NUL diffs, raw tracked/index evidence and ancestry safeguards.
+- [planning.go](../../../../../internal/e2e/planning.go) — captured-root prerequisites, post-discovery coherence checks and sealed plan production.
+- [candidate.go](../../../../../internal/e2e/candidate.go) — canonical paths, bounded build/Git processes and cooperative traversal/read/hash/copy cancellation.
+- [coverage.go](../../../../../internal/e2e/coverage.go) — explicit module cache and the pinned absolute Go compiler, preserving public coverage API.
+- Adjacent [selection tests](../../../../../internal/e2e/selection_test.go), [Git tests](../../../../../internal/e2e/selection_git_test.go), [planning tests](../../../../../internal/e2e/planning_test.go), [candidate tests](../../../../../internal/e2e/candidate_test.go) and [coverage tests](../../../../../internal/e2e/coverage_test.go) — independent offline behavior evidence.
+- [command](../../../../../tools/catalogue-plan/main.go), [command test](../../../../../tools/catalogue-plan/main_test.go) and [Linux signal test](../../../../../tools/catalogue-plan/signal_linux_test.go) — strict flags, fresh identity, JSON-only success and actual interrupted-child cleanup; successful command execution is also covered by planning tests.
+- [contributor guide](../../../../../docs/catalogue-e2e.md) and this specification — planning commands, scope limits and review evidence.
 
 Investigation, implementation and fixes used Terra at medium effort. Readiness and
 all four implementation review layers used Sol at medium effort; the orchestrator

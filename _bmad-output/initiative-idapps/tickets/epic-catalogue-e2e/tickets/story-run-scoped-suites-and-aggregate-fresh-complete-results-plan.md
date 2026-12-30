@@ -52,7 +52,7 @@ ticket: 6
 - `internal/e2e/fixture.go:66,104` — existing `FixtureSpec` includes Go `Seed`/`Ready` callbacks, pin/checksum validation and partial evidence. Transport serializable inputs and callback IDs, not Go functions; parent supplies proxy closures to the existing helper. Preserve callbacks, reachable endpoints, bounded readiness and exact known-secret redaction.
 - Local Ginkgo v2.34.0 `internal/group.go:405–469`, `types/types.go:180` — `ReportAfterEach` runs after the retry loop, not after every attempt. Use per-attempt execution hooks plus final `NumAttempts`, `AdditionalFailures`, state and suite/hook reports; never replace an earlier failure with final pass. Ginkgo report labels/locations/config support runtime completeness checking against discovery.
 - `internal/e2e/process_linux.go`, `report_open_unix.go`, existing adjacent fake-engine tests — bounded child process groups, strict fresh regular-report reads and offline fake Docker/socket patterns. Initially verify runtime on Linux amd64; retain native compilation/offline behavior without claiming other Docker platforms.
-- SPEC CAP-6/8, `test-contract.md`, `ci-contract.md`, architecture AD-4/5/6/7 and completed stories 1–5 govern freshness, extension direction and safety. All 22 real suites are still absent; this story uses conforming synthetic suites for harness tests, supplies no placeholders and does not wire the required CI lane.
+- SPEC R6/R8, `../test-contract.md`, `../ci-contract.md`, architecture AD-4/5/6/7 and completed stories 1–5 govern freshness, extension direction and safety. All 22 real suites are still absent; this story uses conforming synthetic suites for harness tests, supplies no placeholders and does not wire the required CI lane.
 
 ## Tasks & Acceptance
 

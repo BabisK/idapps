@@ -2,7 +2,7 @@
 
 Date: 2026-11-13. Verdict: **PASS — ready for implementation planning.**
 
-Validated eight capabilities, three spec-authored companions and the adopted finalized architecture. No unresolved product-policy conflict or missing requirement blocks planning. This is a validation record, not a contract companion; `SPEC.md` remains the downstream entry point.
+Validated eight capabilities, three spec-authored companions and the adopted finalized architecture. No unresolved product-policy conflict or missing requirement blocks planning. This is a validation record, not a contract companion; `../../archive-v6/spec-catalogue-e2e/SPEC.md` remains the downstream entry point.
 
 ## Pass 1 — Coherence
 
@@ -53,7 +53,7 @@ Retained assumptions: the proposed test-only directory layout, all-22-app accept
 
 ## Verification performed
 
-Structural checks passed: five required kernel fields; eight unique intent/success pairs; four resolving companion links; no diagrams in the kernel; exact agreement between the documented inventory and 22 checked-out descriptors; valid descriptor JSON; the documented postgres/psql/pg_dump shared-image example; all capabilities represented in the architecture; no trailing whitespace in the contract files. No `stories.yaml` exists to reconcile.
+Structural checks passed: five required kernel fields; eight unique intent/success pairs; four resolving companion links; no diagrams in the kernel; exact agreement between the documented inventory and 22 checked-out descriptors; valid descriptor JSON; the documented postgres/psql/pg_dump shared-image example; all capabilities represented in the architecture; no trailing whitespace in the contract files. No `../../archive-v6/spec-catalogue-e2e/stories.yaml` exists to reconcile.
 
 Brownfield inspection confirmed strict catalogue paths, the existing integration activation seams, repository test dependencies, descriptor runtime settings, current catalogue-wide Renovate grouping and separate validator/bot configuration. The existing Redis integration rewrites resources and trims its catalogue; only its activation mechanics are reusable, because the new contract explicitly requires unchanged candidate definitions.
 
