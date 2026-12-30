@@ -265,9 +265,13 @@ var _=Describe("APP behavior",Label("app:APP"),func(){
 })`
 
 const syntheticManagedLauncher = `package main
-import("context";"fmt";"net";"net/http";"os";"strings")
+import("os";"strings";"syscall")
 func main(){
- tr:=&http.Transport{DialContext:func(ctx context.Context,_,_ string)(net.Conn,error){return (&net.Dialer{}).DialContext(ctx,"unix",strings.TrimPrefix(os.Getenv("DOCKER_HOST"),"unix://"))}}
- client:=&http.Client{Transport:tr};resp,err:=client.Post("http://docker/containers/create","application/json",strings.NewReader("{\"Image\":\"candidate:1\"}"));if err!=nil{panic(err)};resp.Body.Close();if resp.StatusCode!=200{panic(resp.Status)}
- fmt.Print(strings.Join(os.Args[1:]," "));os.Exit(7)
+ fd,err:=syscall.Socket(syscall.AF_UNIX,syscall.SOCK_STREAM,0);if err!=nil{os.Exit(8)}
+ defer syscall.Close(fd)
+ if err=syscall.Connect(fd,&syscall.SockaddrUnix{Name:strings.TrimPrefix(os.Getenv("DOCKER_HOST"),"unix://")});err!=nil{os.Exit(8)}
+ request:="POST /containers/create HTTP/1.1\r\nHost: docker\r\nContent-Type: application/json\r\nContent-Length: 23\r\nConnection: close\r\n\r\n{\"Image\":\"candidate:1\"}"
+ if _,err=syscall.Write(fd,[]byte(request));err!=nil{os.Exit(8)}
+ reply:=make([]byte,4096);n,err:=syscall.Read(fd,reply);if err!=nil||!strings.HasPrefix(string(reply[:n]),"HTTP/1.1 200"){os.Exit(8)}
+ os.Stdout.WriteString(strings.Join(os.Args[1:]," "));os.Exit(7)
 }`
