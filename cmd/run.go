@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/BabisK/idapps/internal/catalogue"
-	"github.com/BabisK/idapps/internal/engine"
-	"github.com/BabisK/idapps/internal/storage"
-	"github.com/BabisK/idapps/internal/update"
+	"github.com/eumorphon/idapps/internal/catalogue"
+	"github.com/eumorphon/idapps/internal/engine"
+	"github.com/eumorphon/idapps/internal/storage"
+	"github.com/eumorphon/idapps/internal/update"
 	"github.com/spf13/cobra"
 )
 

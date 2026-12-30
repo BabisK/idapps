@@ -39,7 +39,7 @@ var _ = Describe("sealed planning", func() {
 		}
 		write("main.go", "package main\nfunc main(){}\n")
 		write("e2e/catalogue/aws/suite_test.go", `package awstest
-import("testing"; "github.com/BabisK/idapps/internal/e2e"; . "github.com/onsi/ginkgo/v2")
+import("testing"; "github.com/eumorphon/idapps/internal/e2e"; . "github.com/onsi/ginkgo/v2")
 func TestCatalogueE2E(t *testing.T){e2e.RunCatalogueSuite(t,"suite")}
 var _ = Describe("behavior",Label("app:aws"),func(){It("works",func(){})})`)
 		gitFixture(root, "init", "-q")
@@ -159,7 +159,7 @@ var _ = Describe("behavior",Label("app:aws"),func(){It("works",func(){})})`)
 		Expect(e).NotTo(HaveOccurred())
 		write("catalogue/newapp/app.json", string(data))
 		write("e2e/catalogue/newapp/suite_test.go", `package newapptest
-import("testing"; "github.com/BabisK/idapps/internal/e2e"; . "github.com/onsi/ginkgo/v2")
+import("testing"; "github.com/eumorphon/idapps/internal/e2e"; . "github.com/onsi/ginkgo/v2")
 func TestCatalogueE2E(t *testing.T){e2e.RunCatalogueSuite(t,"suite")}
 var _ = Describe("behavior",Label("app:newapp"),func(){It("works",func(){})})`)
 		gitFixture(root, "add", ".")

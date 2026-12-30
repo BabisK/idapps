@@ -34,7 +34,7 @@ var _ = Describe("offline catalogue coverage", func() {
 	})
 	writeSuite := func(label string) {
 		source := `package awstest
-import ("os"; "testing"; "github.com/BabisK/idapps/internal/e2e"; . "github.com/onsi/ginkgo/v2")
+import ("os"; "testing"; "github.com/eumorphon/idapps/internal/e2e"; . "github.com/onsi/ginkgo/v2")
 func TestCatalogueE2E(t *testing.T) { e2e.RunCatalogueSuite(t,"suite") }
 var _ = Describe("behavior", ` + label + `, func() { BeforeEach(func() { _ = os.WriteFile(os.Getenv("SENTINEL"), []byte("ran"), 0600) }); It("works", func(){}) })
 `
@@ -104,7 +104,7 @@ var _ = Describe("behavior",Label("app:aws"),func(){It("works",func(){})})`
 		Expect(err).NotTo(HaveOccurred())
 		Expect(os.WriteFile(descriptor, data, 0644)).To(Succeed())
 		aws := `package awstest
-import("os"; "testing"; "github.com/BabisK/idapps/internal/e2e"; . "github.com/onsi/ginkgo/v2")
+import("os"; "testing"; "github.com/eumorphon/idapps/internal/e2e"; . "github.com/onsi/ginkgo/v2")
 func TestCatalogueE2E(t *testing.T){_ = os.WriteFile(os.Getenv("DISCOVERY_SENTINEL"),[]byte("started"),0600); e2e.RunCatalogueSuite(t,"suite")}
 var _ = Describe("behavior",Label("app:aws"),func(){It("works",func(){})})`
 		Expect(os.WriteFile(filepath.Join(suite, "suite_test.go"), []byte(aws), 0644)).To(Succeed())
@@ -116,7 +116,7 @@ var _ = Describe("behavior",Label("app:aws"),func(){It("works",func(){})})`
 		Expect(err).To(MatchError(ContainSubstring("etcd compilation")))
 		Expect(sentinel).NotTo(BeAnExistingFile())
 		fixed := `package etcdtest
-import("testing"; "github.com/BabisK/idapps/internal/e2e"; . "github.com/onsi/ginkgo/v2")
+import("testing"; "github.com/eumorphon/idapps/internal/e2e"; . "github.com/onsi/ginkgo/v2")
 func TestCatalogueE2E(t *testing.T){e2e.RunCatalogueSuite(t,"suite")}
 var _ = Describe("behavior",Label("app:etcd"),func(){It("works",func(){})})`
 		Expect(os.WriteFile(testfile, []byte(fixed), 0644)).To(Succeed())
@@ -149,7 +149,7 @@ var _ = Describe("behavior",Label("app:etcd"),func(){It("works",func(){})})`
 	})
 	DescribeTable("rejects hidden or incorrectly scoped scenarios", func(source, diagnostic string) {
 		source = `package awstest
-import ("testing"; "github.com/BabisK/idapps/internal/e2e"; . "github.com/onsi/ginkgo/v2")
+import ("testing"; "github.com/eumorphon/idapps/internal/e2e"; . "github.com/onsi/ginkgo/v2")
 func TestCatalogueE2E(t *testing.T) { e2e.RunCatalogueSuite(t,"suite") }
 ` + source
 		Expect(os.WriteFile(filepath.Join(suite, "suite_test.go"), []byte(source), 0644)).To(Succeed())
@@ -231,7 +231,7 @@ func TestCatalogueE2E(t *testing.T) { for _,arg:=range os.Args { if strings.HasP
 
 	It("orders diagnostics for multiple invalid scenarios deterministically", func() {
 		source := `package awstest
-import("testing"; "github.com/BabisK/idapps/internal/e2e"; . "github.com/onsi/ginkgo/v2")
+import("testing"; "github.com/eumorphon/idapps/internal/e2e"; . "github.com/onsi/ginkgo/v2")
 func TestCatalogueE2E(t *testing.T){e2e.RunCatalogueSuite(t,"suite")}
 var _ = Describe("zeta", Label("app:other"), func(){It("bad",func(){})})
 var _ = Describe("alpha", Label("app:other"), func(){It("bad",func(){})})`

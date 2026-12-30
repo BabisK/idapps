@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/BabisK/idapps/internal/catalogue"
+	"github.com/eumorphon/idapps/internal/catalogue"
 )
 
 type Identity struct {

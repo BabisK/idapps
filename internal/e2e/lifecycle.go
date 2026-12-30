@@ -14,8 +14,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/BabisK/idapps/internal/engine"
-	"github.com/BabisK/idapps/internal/update"
+	"github.com/eumorphon/idapps/internal/engine"
+	"github.com/eumorphon/idapps/internal/update"
 )
 
 // Session binds all acquisition and cleanup to one isolated installation and engine.

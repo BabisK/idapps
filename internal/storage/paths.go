@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/BabisK/idapps/internal/config"
+	"github.com/eumorphon/idapps/internal/config"
 )
 
 type Paths struct{ Cache, Config, Bin string }

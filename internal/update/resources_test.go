@@ -6,7 +6,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/BabisK/idapps/internal/catalogue"
+	"github.com/eumorphon/idapps/internal/catalogue"
 )
 
 var _ = Describe("saved service definitions", func() {

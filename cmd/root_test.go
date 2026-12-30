@@ -8,10 +8,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/BabisK/idapps/internal/catalogue"
-	"github.com/BabisK/idapps/internal/storage"
-	"github.com/BabisK/idapps/internal/testutil"
-	"github.com/BabisK/idapps/internal/update"
+	"github.com/eumorphon/idapps/internal/catalogue"
+	"github.com/eumorphon/idapps/internal/storage"
+	"github.com/eumorphon/idapps/internal/testutil"
+	"github.com/eumorphon/idapps/internal/update"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"io"
@@ -99,9 +99,9 @@ var _ = Describe("The launcher", func() {
 				requests = append(requests, req.URL.String())
 				var body string
 				switch req.URL.String() {
-				case "https://api.github.com/repos/BabisK/idapps/commits/main":
+				case "https://api.github.com/repos/eumorphon/idapps/commits/main":
 					body = fmt.Sprintf(`{"sha":%q}`, commit)
-				case "https://codeload.github.com/BabisK/idapps/zip/" + commit:
+				case "https://codeload.github.com/eumorphon/idapps/zip/" + commit:
 					body = archive.String()
 					if invalidTree {
 						body = "invalid zip"

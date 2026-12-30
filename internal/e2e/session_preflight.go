@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/BabisK/idapps/internal/catalogue"
-	"github.com/BabisK/idapps/internal/update"
+	"github.com/eumorphon/idapps/internal/catalogue"
+	"github.com/eumorphon/idapps/internal/update"
 )
 
 // serviceInvocation mirrors the launcher's prefix translation. App arguments are

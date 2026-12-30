@@ -1,4 +1,4 @@
-module github.com/BabisK/idapps
+module github.com/eumorphon/idapps
 
 go 1.26.8
 

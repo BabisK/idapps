@@ -29,7 +29,7 @@ var _ = Describe("catalogue coverage command", func() {
 		suite := filepath.Join(root, "e2e/catalogue/aws")
 		Expect(os.MkdirAll(suite, 0755)).To(Succeed())
 		source := `package awstest
-import("testing"; "github.com/BabisK/idapps/internal/e2e"; . "github.com/onsi/ginkgo/v2")
+import("testing"; "github.com/eumorphon/idapps/internal/e2e"; . "github.com/onsi/ginkgo/v2")
 func TestCatalogueE2E(t *testing.T){e2e.RunCatalogueSuite(t,"suite")}
 var _ = Describe("behavior",Label("app:aws"),func(){It("works",func(){})})`
 		Expect(os.WriteFile(filepath.Join(suite, "suite_test.go"), []byte(source), 0644)).To(Succeed())

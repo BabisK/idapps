@@ -22,7 +22,7 @@ import (
 	. "github.com/onsi/gomega"
 	"golang.org/x/term"
 
-	"github.com/BabisK/idapps/internal/catalogue"
+	"github.com/eumorphon/idapps/internal/catalogue"
 )
 
 var _ = Describe("interactive terminals", func() {

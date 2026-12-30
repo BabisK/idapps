@@ -31,7 +31,7 @@ var _ = Describe("catalogue suite bootstrap", func() {
 	})
 	writeSuite := func(label string) {
 		source := `package awstest
-import ("os"; "testing"; "github.com/BabisK/idapps/internal/e2e"; . "github.com/onsi/ginkgo/v2")
+import ("os"; "testing"; "github.com/eumorphon/idapps/internal/e2e"; . "github.com/onsi/ginkgo/v2")
 func TestCatalogueE2E(t *testing.T) { e2e.RunCatalogueSuite(t,"suite") }
 var _ = BeforeSuite(func(){ _ = os.WriteFile(os.Getenv("SENTINEL")+"-suite", []byte("ran"), 0600) })
 var _ = Describe("behavior", ` + label + `, func() { BeforeEach(func() { _ = os.WriteFile(os.Getenv("SENTINEL")+"-each", []byte("ran"), 0600) }); It("works", func(){ _ = os.WriteFile(os.Getenv("SENTINEL")+"-body", []byte("ran"), 0600) }); It("also works", func(){}) })

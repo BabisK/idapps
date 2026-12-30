@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/BabisK/idapps/internal/update"
+	"github.com/eumorphon/idapps/internal/update"
 	"io"
 	"net"
 	"net/http"
@@ -20,7 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/BabisK/idapps/internal/engine"
+	"github.com/eumorphon/idapps/internal/engine"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
