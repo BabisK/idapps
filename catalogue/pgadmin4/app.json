@@ -2,7 +2,7 @@
   "kind": "service",
   "image": {
     "repository": "dpage/pgadmin4",
-    "tag": "9.19"
+    "tag": "9.20"
   },
   "network": "bridge",
   "user": {
