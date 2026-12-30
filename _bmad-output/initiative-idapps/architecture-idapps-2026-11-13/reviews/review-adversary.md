@@ -1,6 +1,6 @@
 # Adversarial architecture review
 
-Reviewed `ARCHITECTURE-SPINE.md` after source and brownfield reconciliation, against the current catalogue e2e spec and execution/CI companions.
+Reviewed `../architecture-idapps-2026-11-13.md` after source and brownfield reconciliation, against the current catalogue e2e spec and execution/CI companions.
 
 **Verdict:** PASS after focused verification of the applied AD-6 fix. No remaining blocker or critical/high architectural gap found. Independent app verification, a single catalogue-driven job template, and contributor-owned local environments remain intact.
 

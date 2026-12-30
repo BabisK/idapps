@@ -49,7 +49,7 @@ ticket: 4
 - Local `github.com/onsi/ginkgo/v2` v2.34.0 source — `types.Report` JSON is an array, exposes `SuiteHasProgrammaticFocus`, `SpecReports`, hierarchy/leaf labels, node types and states. Dry-run reports runnable It nodes as passed without executing their bodies: never call this runtime success. `SpecReport.Labels()` deduplicates; inspect hierarchy placement as well as distinct effective identity.
 - `internal/integration/docker_test.go` — older opt-in real-engine lane remains unchanged; it is not app inventory coverage and must not be executed by discovery.
 - `e2e/catalogue/<app>/` — intended independent app packages; none exist yet. Later stories supply all 22 real suites. Correct validation of this checkout currently fails with all missing identities, not a fabricated green gate.
-- `_bmad-output/specs/spec-catalogue-e2e/test-contract.md`, `stack.md`, architecture spine AD-7 — package/label convention, no fixture side effects during discovery, no production dependency on test support.
+- `_bmad-output/initiative-idapps/tickets/epic-catalogue-e2e/test-contract.md`, `../stack.md`, architecture spine AD-7 — package/label convention, no fixture side effects during discovery, no production dependency on test support.
 
 ## Tasks & Acceptance
 
@@ -141,12 +141,12 @@ fixture callbacks or declare runtime success. Invalid inputs fail with bounded
 phase diagnostics and private artifacts are removed.
 
 Files changed:
-- [coverage.go](../../../../internal/e2e/coverage.go) — validated inventory, compile/discovery orchestration, report checks, controlled Go environment and deterministic results.
-- [coverage_test.go](../../../../internal/e2e/coverage_test.go) — synthetic modules exercise inventory, labels, hidden coverage, malformed reports, offline routing and process cancellation.
-- [catalogue_suite.go](../../../../internal/e2e/catalogue_suite.go) and [catalogue_suite_test.go](../../../../internal/e2e/catalogue_suite_test.go) — canonical bootstrap, explicit discovery/opt-in modes and independent fixture sentinels.
-- [report_open_unix.go](../../../../internal/e2e/report_open_unix.go) and [report_open_other.go](../../../../internal/e2e/report_open_other.go) — bounded report-opening support with Unix nonblocking/no-follow behavior and portable fallback.
-- [main.go](../../../../tools/catalogue-coverage/main.go) and [main_test.go](../../../../tools/catalogue-coverage/main_test.go) — offline command and actual subprocess CLI tests.
-- [catalogue-e2e.md](../../../../docs/catalogue-e2e.md) — suite authoring, bootstrap/mode contract and structural-discovery limits.
+- [coverage.go](../../../../../internal/e2e/coverage.go) — validated inventory, compile/discovery orchestration, report checks, controlled Go environment and deterministic results.
+- [coverage_test.go](../../../../../internal/e2e/coverage_test.go) — synthetic modules exercise inventory, labels, hidden coverage, malformed reports, offline routing and process cancellation.
+- [catalogue_suite.go](../../../../../internal/e2e/catalogue_suite.go) and [catalogue_suite_test.go](../../../../../internal/e2e/catalogue_suite_test.go) — canonical bootstrap, explicit discovery/opt-in modes and independent fixture sentinels.
+- [report_open_unix.go](../../../../../internal/e2e/report_open_unix.go) and [report_open_other.go](../../../../../internal/e2e/report_open_other.go) — bounded report-opening support with Unix nonblocking/no-follow behavior and portable fallback.
+- [main.go](../../../../../tools/catalogue-coverage/main.go) and [main_test.go](../../../../../tools/catalogue-coverage/main_test.go) — offline command and actual subprocess CLI tests.
+- [catalogue-e2e.md](../../../../../docs/catalogue-e2e.md) — suite authoring, bootstrap/mode contract and structural-discovery limits.
 - This story specification — planning, individual review dispositions and verification evidence.
 
 Planning investigation and implementation/fixes used Terra at medium effort;

@@ -50,7 +50,7 @@ ticket: 3
 - `internal/update/resources.go` — `Identity` creates a random installation identity in isolated state; `ServiceRecord` includes engine ID, definition and potentially empty container ID. Records alone do not prove a named volume was acquired.
 - `internal/engine/command.go` — anonymous command create and auto-remove can race cancellation; exact observed IDs are needed when normal launcher cleanup fails.
 - `internal/engine/endpoint.go` — selection resolves local Unix socket/context and rejects remote endpoints; Linux is the initial e2e runtime. `internal/engine/service_test.go` and `internal/e2e/observe_unix_test.go` show offline fake transport and observation patterns.
-- `_bmad-output/specs/spec-catalogue-e2e/test-contract.md` and architecture AD-5 — authoritative fixture, isolation and teardown requirements; later suites own their pins and seed inputs.
+- `_bmad-output/initiative-idapps/tickets/epic-catalogue-e2e/test-contract.md` and architecture AD-5 — authoritative fixture, isolation and teardown requirements; later suites own their pins and seed inputs.
 
 ## Tasks & Acceptance
 
@@ -180,12 +180,12 @@ captures bounded redacted diagnostics, then uses an independent fresh deadline f
 owned resource removal, preserving errors and refusing replacements.
 
 Changed files:
-- [lifecycle.go](../../../../internal/e2e/lifecycle.go) and [lifecycle_test.go](../../../../internal/e2e/lifecycle_test.go) — engine/installation binding, acquisition ledger, fence and owned helper identity.
-- [cleanup.go](../../../../internal/e2e/cleanup.go) and [cleanup_test.go](../../../../internal/e2e/cleanup_test.go) — diagnostic ordering, fresh contexts, ownership rechecks, anonymous-volume removal and independent failure handling.
-- [fixture.go](../../../../internal/e2e/fixture.go) and [fixture_test.go](../../../../internal/e2e/fixture_test.go) — pinned pull/build inputs, immutable build IDs, seed/readiness callbacks, loopback endpoints, bounded framed logs and redacted errors with preserved causes.
-- [invoke.go](../../../../internal/e2e/invoke.go) and [invoke_unix_test.go](../../../../internal/e2e/invoke_unix_test.go) — compatible session invocation, shared deadline and captured-launcher cancellation/cleanup.
-- [observe.go](../../../../internal/e2e/observe.go) and [observe_unix_test.go](../../../../internal/e2e/observe_unix_test.go) — immediate partial-response acquisition evidence, volume proof and engine checks before forwarding creates.
-- [session_preflight.go](../../../../internal/e2e/session_preflight.go) and [session_preflight_test.go](../../../../internal/e2e/session_preflight_test.go) — fixed container/volume collision checks and TCP/UDP availability without engine mutation.
+- [lifecycle.go](../../../../../internal/e2e/lifecycle.go) and [lifecycle_test.go](../../../../../internal/e2e/lifecycle_test.go) — engine/installation binding, acquisition ledger, fence and owned helper identity.
+- [cleanup.go](../../../../../internal/e2e/cleanup.go) and [cleanup_test.go](../../../../../internal/e2e/cleanup_test.go) — diagnostic ordering, fresh contexts, ownership rechecks, anonymous-volume removal and independent failure handling.
+- [fixture.go](../../../../../internal/e2e/fixture.go) and [fixture_test.go](../../../../../internal/e2e/fixture_test.go) — pinned pull/build inputs, immutable build IDs, seed/readiness callbacks, loopback endpoints, bounded framed logs and redacted errors with preserved causes.
+- [invoke.go](../../../../../internal/e2e/invoke.go) and [invoke_unix_test.go](../../../../../internal/e2e/invoke_unix_test.go) — compatible session invocation, shared deadline and captured-launcher cancellation/cleanup.
+- [observe.go](../../../../../internal/e2e/observe.go) and [observe_unix_test.go](../../../../../internal/e2e/observe_unix_test.go) — immediate partial-response acquisition evidence, volume proof and engine checks before forwarding creates.
+- [session_preflight.go](../../../../../internal/e2e/session_preflight.go) and [session_preflight_test.go](../../../../../internal/e2e/session_preflight_test.go) — fixed container/volume collision checks and TCP/UDP availability without engine mutation.
 - This story artifact — approved contract, verification evidence and individual review dispositions.
 
 Implementation and fixes used `gpt-6.1-terra` at medium effort. All four review
