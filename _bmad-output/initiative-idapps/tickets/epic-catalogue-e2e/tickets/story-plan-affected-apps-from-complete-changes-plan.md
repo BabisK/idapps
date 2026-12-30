@@ -16,6 +16,7 @@ deferred:
     location: >-
       internal/e2e/candidate.go:122
     severity: low
+ticket: 5
 ---
 
 <intent-contract>

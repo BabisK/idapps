@@ -1,0 +1,371 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Define versioned execution plan and result contracts"
+description = "Establish shared test-only Go plan/result types, validation and serialization for R1/R4/R6/R8 under AD-6, including candidate identity, selection basis, sorted unique app sets, prerequisite outcomes, scenario/cleanup outcomes and failure diagnostics. Bind plans and results to a unique CI run/attempt or local nonce so fresh reruns cannot inherit stale success.\n\nHuman checkpoints: Review the story spec before implementation. Pause after completion before dispatching another story."
+verify = "Establish shared test-only Go plan/result types, validation and serialization for R1/R4/R6/R8 under AD-6, including candidate identity, selection basis, sorted unique app sets, prerequisite outcomes, scenario/cleanup outcomes and failure diagnostics. Bind plans and results to a unique CI run/attempt or local nonce so fresh reruns cannot inherit stale success."
+covers = ["R1", "R4", "R6", "R8"]
+after = []
+hitl = true
+risk = "low"
+v6_key = "1"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Activate and invoke the exact checkout candidate"
+description = "Implement R2 candidate validation/activation through existing archive/store/lock seams and built-launcher subprocess invocation under AD-4, using temporary user paths, argv/stdin/environment/workdir and separate output/status capture. Preserve the complete catalogue and all descriptor settings while recording revision, uncommitted content identity, build identity, generation and resolved app image identity.\n\nHuman checkpoints: Review the story spec before implementation."
+verify = "Implement R2 candidate validation/activation through existing archive/store/lock seams and built-launcher subprocess invocation under AD-4, using temporary user paths, argv/stdin/environment/workdir and separate output/status capture. Preserve the complete catalogue and all descriptor settings while recording revision, uncommitted content identity, build identity, generation and resolved app image identity."
+covers = ["R2", "R5", "R6"]
+after = [1]
+hitl = true
+risk = "low"
+v6_key = "2"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Provide safe generic fixture and resource lifecycle helpers"
+description = "Implement R3/R5/R6 under AD-5: resolve one local Docker endpoint before configuration isolation, bind fixtures/launcher/cleanup to it, provision pinned generic fixtures with reachable endpoints and bounded readiness, and track exact acquired resources and engine identity. Refuse collisions and foreign-resource adoption, collect diagnostics before fresh-context bounded teardown after partial setup/failure/cancellation, and fail cleanup errors without managing contributor hosts.\n\nHuman checkpoints: Review the story spec before implementation. Pause after completion before dispatching another story."
+verify = "Implement R3/R5/R6 under AD-5: resolve one local Docker endpoint before configuration isolation, bind fixtures/launcher/cleanup to it, provision pinned generic fixtures with reachable endpoints and bounded readiness, and track exact acquired resources and engine identity. Refuse collisions and foreign-resource adoption, collect diagnostics before fresh-context bounded teardown after partial setup/failure/cancellation, and fail cleanup errors without managing contributor hosts."
+covers = ["R3", "R5", "R6"]
+after = [1, 2]
+hitl = true
+risk = "low"
+v6_key = "3"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Validate catalogue coverage and exact app labels offline"
+description = "Implement R1/R8 inventory and suite discovery under AD-7, deriving app identities from validated descriptors and requiring matching packages plus exactly one inherited app label on every scenario. Compile all suites and reject missing/orphan/empty/mislabeled/focused/pending required coverage before Docker execution, with no fixture side effects during discovery or ordinary Go tests."
+verify = "Implement R1/R8 inventory and suite discovery under AD-7, deriving app identities from validated descriptors and requiring matching packages plus exactly one inherited app label on every scenario. Compile all suites and reject missing/orphan/empty/mislabeled/focused/pending required coverage before Docker execution, with no fixture side effects during discovery or ordinary Go tests."
+covers = ["R1", "R8"]
+after = [1]
+hitl = false
+risk = "low"
+v6_key = "4"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Plan affected apps from complete changes"
+description = "Implement R4/R8 planning under AD-1/3/6 for PR merge-base/head, push before/after and manual app/all requests, emitting the immutable shared plan. Cover any app-entry/suite/fixture byte change, unions, both rename paths, additions/deletions, shared-input full selection, uncertain-diff fallback and validated empty selection without dependency graphs or actor/key filtering."
+verify = "Implement R4/R8 planning under AD-1/3/6 for PR merge-base/head, push before/after and manual app/all requests, emitting the immutable shared plan. Cover any app-entry/suite/fixture byte change, unions, both rename paths, additions/deletions, shared-input full selection, uncertain-diff fallback and validated empty selection without dependency graphs or actor/key filtering."
+covers = ["R4", "R8"]
+after = [1, 4]
+hitl = false
+risk = "low"
+v6_key = "5"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Run scoped suites and aggregate fresh complete results"
+description = "Implement R6/R8 with the same opt-in uncached package-and-exact-label runner for contributors and CI, consuming the plan without reselection and emitting distinct app-keyed diagnostics under AD-6/7. Aggregate exact planned/reported app equality, prerequisite/job/scenario/cleanup success and fresh invocation identities, rejecting missing/duplicate/mismatched/stale reports, hidden failures, required skips or cancellation while allowing only validated empty plans.\n\nHuman checkpoints: Review the story spec before implementation."
+verify = "Implement R6/R8 with the same opt-in uncached package-and-exact-label runner for contributors and CI, consuming the plan without reselection and emitting distinct app-keyed diagnostics under AD-6/7. Aggregate exact planned/reported app equality, prerequisite/job/scenario/cleanup success and fresh invocation identities, rejecting missing/duplicate/mismatched/stale reports, hidden failures, required skips or cancellation while allowing only validated empty plans."
+covers = ["R6", "R8"]
+after = [1, 2, 3, 4, 5]
+hitl = true
+risk = "low"
+v6_key = "6"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Add the seeded psql reference suite"
+description = "Fulfil R1/R2/R3/R8 and the `test-contract.md` psql reference with independently pinned PostgreSQL fixtures, known schema/rows, exact noninteractive query results and nonzero SQL-error status through the candidate launcher. Demonstrate that psql-only execution starts no unrelated suite or fixtures and document the reusable contributor bootstrap and local command example.\n\nHuman checkpoints: Pause after completion before dispatching another story."
+verify = "Fulfil R1/R2/R3/R8 and the `test-contract.md` psql reference with independently pinned PostgreSQL fixtures, known schema/rows, exact noninteractive query results and nonzero SQL-error status through the candidate launcher. Demonstrate that psql-only execution starts no unrelated suite or fixtures and document the reusable contributor bootstrap and local command example."
+covers = ["R1", "R2", "R3", "R5", "R8"]
+after = [6]
+hitl = true
+risk = "low"
+v6_key = "7"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Add the stateful AWS Emulator reference suite"
+description = "Fulfil R1/R2/R3/R8 and the `test-contract.md` AWS reference by verifying reproducible version/checksum and pinned container-build inputs, then invoking candidate AWS CLI create/read/delete operations against the ready local emulator. Use isolated generated credentials/config, reachable HTTPS and mounted CA paths with trusted TLS and telemetry disabled, and document the fixture/build example without real AWS services.\n\nHuman checkpoints: Review the story spec before implementation. Pause after completion before dispatching another story."
+verify = "Fulfil R1/R2/R3/R8 and the `test-contract.md` AWS reference by verifying reproducible version/checksum and pinned container-build inputs, then invoking candidate AWS CLI create/read/delete operations against the ready local emulator. Use isolated generated credentials/config, reachable HTTPS and mounted CA paths with trusted TLS and telemetry disabled, and document the fixture/build example without real AWS services."
+covers = ["R1", "R2", "R3", "R5", "R8"]
+after = [6]
+hitl = true
+risk = "low"
+v6_key = "8"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Add the postgres service suite"
+description = "Cover R1/R2/R5 for postgres with contributor-authored SQL behavior, launcher start/stop and persistence where applicable under `test-contract.md`. Exercise the unchanged candidate descriptor through the shared harness and its own app label without consuming another app suite or descriptor."
+verify = "Cover R1/R2/R5 for postgres with contributor-authored SQL behavior, launcher start/stop and persistence where applicable under `test-contract.md`. Exercise the unchanged candidate descriptor through the shared harness and its own app label without consuming another app suite or descriptor."
+covers = ["R1", "R2", "R5", "R8"]
+after = [6]
+hitl = false
+risk = "low"
+v6_key = "9"
+
+[[entry]]
+id = 10
+type = "story"
+title = "Add the pg_dump command suite"
+description = "Cover R1/R2/R3 for pg_dump with meaningful dump-content or restore assertions against its independently pinned and seeded PostgreSQL fixture under `test-contract.md`. Invoke the unchanged candidate launcher and assert relevant output/status with the exact app label."
+verify = "Cover R1/R2/R3 for pg_dump with meaningful dump-content or restore assertions against its independently pinned and seeded PostgreSQL fixture under `test-contract.md`. Invoke the unchanged candidate launcher and assert relevant output/status with the exact app label."
+covers = ["R1", "R2", "R3", "R5", "R8"]
+after = [6]
+hitl = false
+risk = "low"
+v6_key = "10"
+
+[[entry]]
+id = 11
+type = "story"
+title = "Add the mysql-server service suite"
+description = "Cover R1/R2/R5 for mysql-server with contributor-authored SQL behavior, launcher start/stop and persistence where applicable under `test-contract.md`. Exercise unchanged descriptor identities and settings through the shared harness without cross-app fixture coupling."
+verify = "Cover R1/R2/R5 for mysql-server with contributor-authored SQL behavior, launcher start/stop and persistence where applicable under `test-contract.md`. Exercise unchanged descriptor identities and settings through the shared harness without cross-app fixture coupling."
+covers = ["R1", "R2", "R5", "R8"]
+after = [6]
+hitl = false
+risk = "low"
+v6_key = "11"
+
+[[entry]]
+id = 12
+type = "story"
+title = "Add the mariadb-server service suite"
+description = "Cover R1/R2/R5 for mariadb-server with contributor-authored SQL behavior, launcher start/stop and persistence where applicable under `test-contract.md`. Exercise unchanged descriptor identities and settings through the shared harness without cross-app fixture coupling."
+verify = "Cover R1/R2/R5 for mariadb-server with contributor-authored SQL behavior, launcher start/stop and persistence where applicable under `test-contract.md`. Exercise unchanged descriptor identities and settings through the shared harness without cross-app fixture coupling."
+covers = ["R1", "R2", "R5", "R8"]
+after = [6]
+hitl = false
+risk = "low"
+v6_key = "12"
+
+[[entry]]
+id = 13
+type = "story"
+title = "Add the mysql command suite"
+description = "Cover R1/R2/R3 for mysql with observable query results and relevant exit status against its own pinned seeded database fixture under `test-contract.md`. Invoke the candidate launcher with exact app scoping and no dependency on mysql-server or mariadb-server catalogue definitions."
+verify = "Cover R1/R2/R3 for mysql with observable query results and relevant exit status against its own pinned seeded database fixture under `test-contract.md`. Invoke the candidate launcher with exact app scoping and no dependency on mysql-server or mariadb-server catalogue definitions."
+covers = ["R1", "R2", "R3", "R5", "R8"]
+after = [6]
+hitl = false
+risk = "low"
+v6_key = "13"
+
+[[entry]]
+id = 14
+type = "story"
+title = "Add the mysqldump command suite"
+description = "Cover R1/R2/R3 for mysqldump with meaningful dump-content or restore assertions against its own pinned seeded database fixture under `test-contract.md`. Invoke the candidate launcher with exact app scoping and assert relevant output/status without importing another app's fixtures."
+verify = "Cover R1/R2/R3 for mysqldump with meaningful dump-content or restore assertions against its own pinned seeded database fixture under `test-contract.md`. Invoke the candidate launcher with exact app scoping and assert relevant output/status without importing another app's fixtures."
+covers = ["R1", "R2", "R3", "R5", "R8"]
+after = [6]
+hitl = false
+risk = "low"
+v6_key = "14"
+
+[[entry]]
+id = 15
+type = "story"
+title = "Add the redis service suite"
+description = "Cover R1/R2/R5 for redis with protocol operations, launcher start/stop and persistence where applicable under `test-contract.md`. Use the shared harness with unchanged candidate resource names, ports, image and arguments rather than copying the older integration test's descriptor rewrites."
+verify = "Cover R1/R2/R5 for redis with protocol operations, launcher start/stop and persistence where applicable under `test-contract.md`. Use the shared harness with unchanged candidate resource names, ports, image and arguments rather than copying the older integration test's descriptor rewrites."
+covers = ["R1", "R2", "R5", "R8"]
+after = [6]
+hitl = false
+risk = "low"
+v6_key = "15"
+
+[[entry]]
+id = 16
+type = "story"
+title = "Add the redis-cli command suite"
+description = "Cover R1/R2/R3 for redis-cli with observable stateful operations against its own pinned Redis fixture under `test-contract.md`. Invoke the candidate launcher and assert relevant output/status under its exact app label without selecting the redis suite."
+verify = "Cover R1/R2/R3 for redis-cli with observable stateful operations against its own pinned Redis fixture under `test-contract.md`. Invoke the candidate launcher and assert relevant output/status under its exact app label without selecting the redis suite."
+covers = ["R1", "R2", "R3", "R5", "R8"]
+after = [6]
+hitl = false
+risk = "low"
+v6_key = "16"
+
+[[entry]]
+id = 17
+type = "story"
+title = "Add the redis-stack service suite"
+description = "Cover R1/R2/R5 for redis-stack with meaningful product protocol/UI behavior, launcher start/stop and persistence where applicable under `test-contract.md`. Exercise the unchanged candidate settings through the shared harness and report functional failures without substituting another app image."
+verify = "Cover R1/R2/R5 for redis-stack with meaningful product protocol/UI behavior, launcher start/stop and persistence where applicable under `test-contract.md`. Exercise the unchanged candidate settings through the shared harness and report functional failures without substituting another app image."
+covers = ["R1", "R2", "R5", "R8"]
+after = [6]
+hitl = false
+risk = "low"
+v6_key = "17"
+
+[[entry]]
+id = 18
+type = "story"
+title = "Add the etcd service suite"
+description = "Cover R1/R2/R5 for etcd with stateful protocol behavior, launcher start/stop and persistence where applicable under `test-contract.md`. Assert behavior supported by the unchanged candidate configuration rather than altering descriptor data paths or runtime settings for the test."
+verify = "Cover R1/R2/R5 for etcd with stateful protocol behavior, launcher start/stop and persistence where applicable under `test-contract.md`. Assert behavior supported by the unchanged candidate configuration rather than altering descriptor data paths or runtime settings for the test."
+covers = ["R1", "R2", "R5", "R8"]
+after = [6]
+hitl = false
+risk = "low"
+v6_key = "18"
+
+[[entry]]
+id = 19
+type = "story"
+title = "Add the etcdctl command suite"
+description = "Cover R1/R2/R3 for etcdctl with observable stateful operations against its own independently pinned etcd fixture under `test-contract.md`. Invoke the candidate launcher and assert relevant output/status with exact app scoping, independent of the etcd catalogue descriptor."
+verify = "Cover R1/R2/R3 for etcdctl with observable stateful operations against its own independently pinned etcd fixture under `test-contract.md`. Invoke the candidate launcher and assert relevant output/status with exact app scoping, independent of the etcd catalogue descriptor."
+covers = ["R1", "R2", "R3", "R5", "R8"]
+after = [6]
+hitl = false
+risk = "low"
+v6_key = "19"
+
+[[entry]]
+id = 20
+type = "story"
+title = "Add the memcached service suite"
+description = "Cover R1/R2/R5 for memcached with protocol store/retrieve behavior and launcher start/stop under `test-contract.md`. Exercise unchanged descriptor settings through the shared harness, with persistence checks only where applicable to the configured service."
+verify = "Cover R1/R2/R5 for memcached with protocol store/retrieve behavior and launcher start/stop under `test-contract.md`. Exercise unchanged descriptor settings through the shared harness, with persistence checks only where applicable to the configured service."
+covers = ["R1", "R2", "R5", "R8"]
+after = [6]
+hitl = false
+risk = "low"
+v6_key = "20"
+
+[[entry]]
+id = 21
+type = "story"
+title = "Add the nats-server service suite"
+description = "Cover R1/R2/R5 for nats-server with messaging protocol behavior, launcher start/stop and persistence where applicable under `test-contract.md`. Exercise the unchanged candidate settings and app label without assuming unconfigured persistence or borrowing the nats app suite."
+verify = "Cover R1/R2/R5 for nats-server with messaging protocol behavior, launcher start/stop and persistence where applicable under `test-contract.md`. Exercise the unchanged candidate settings and app label without assuming unconfigured persistence or borrowing the nats app suite."
+covers = ["R1", "R2", "R5", "R8"]
+after = [6]
+hitl = false
+risk = "low"
+v6_key = "21"
+
+[[entry]]
+id = 22
+type = "story"
+title = "Add the nats command suite"
+description = "Cover R1/R2/R3 for nats with observable messaging work against its own independently pinned server fixture under `test-contract.md`. Invoke the candidate launcher and assert relevant output/status with exact app scoping, independent of the nats-server descriptor."
+verify = "Cover R1/R2/R3 for nats with observable messaging work against its own independently pinned server fixture under `test-contract.md`. Invoke the candidate launcher and assert relevant output/status with exact app scoping, independent of the nats-server descriptor."
+covers = ["R1", "R2", "R3", "R5", "R8"]
+after = [6]
+hitl = false
+risk = "low"
+v6_key = "22"
+
+[[entry]]
+id = 23
+type = "story"
+title = "Add the pgadmin4 service suite"
+description = "Cover R1/R2/R3/R5 for pgadmin4 with meaningful authenticated application/UI behavior, launcher start/stop and persistence where applicable under `test-contract.md`. Own any pinned database fixture and seed inputs in this suite, retaining unchanged app settings and avoiding help/version or mere port-readiness acceptance."
+verify = "Cover R1/R2/R3/R5 for pgadmin4 with meaningful authenticated application/UI behavior, launcher start/stop and persistence where applicable under `test-contract.md`. Own any pinned database fixture and seed inputs in this suite, retaining unchanged app settings and avoiding help/version or mere port-readiness acceptance."
+covers = ["R1", "R2", "R3", "R5", "R8"]
+after = [6]
+hitl = false
+risk = "low"
+v6_key = "23"
+
+[[entry]]
+id = 24
+type = "story"
+title = "Add the phpmyadmin service suite"
+description = "Cover R1/R2/R3/R5 for phpmyadmin with meaningful application/UI behavior, launcher start/stop and persistence where applicable under `test-contract.md`. Own any pinned database fixture and seed inputs in this suite, retaining unchanged app settings and avoiding help/version or mere port-readiness acceptance."
+verify = "Cover R1/R2/R3/R5 for phpmyadmin with meaningful application/UI behavior, launcher start/stop and persistence where applicable under `test-contract.md`. Own any pinned database fixture and seed inputs in this suite, retaining unchanged app settings and avoiding help/version or mere port-readiness acceptance."
+covers = ["R1", "R2", "R3", "R5", "R8"]
+after = [6]
+hitl = false
+risk = "low"
+v6_key = "24"
+
+[[entry]]
+id = 25
+type = "story"
+title = "Add the go command suite"
+description = "Cover R1/R2 for go with functional work on a temporary project through the candidate launcher, asserting generated output or executed results and relevant exit status under `test-contract.md`. Exercise descriptor argv and mounted working-directory behavior with the exact app label and no personal files."
+verify = "Cover R1/R2 for go with functional work on a temporary project through the candidate launcher, asserting generated output or executed results and relevant exit status under `test-contract.md`. Exercise descriptor argv and mounted working-directory behavior with the exact app label and no personal files."
+covers = ["R1", "R2", "R5", "R8"]
+after = [6]
+hitl = false
+risk = "low"
+v6_key = "25"
+
+[[entry]]
+id = 26
+type = "story"
+title = "Add the helm command suite"
+description = "Cover R1/R2 for helm with meaningful chart work and asserted output/status through the candidate launcher under `test-contract.md`. Keep chart/config inputs suite-owned and isolated, exercising unchanged mounts/settings without requiring a personal cluster."
+verify = "Cover R1/R2 for helm with meaningful chart work and asserted output/status through the candidate launcher under `test-contract.md`. Keep chart/config inputs suite-owned and isolated, exercising unchanged mounts/settings without requiring a personal cluster."
+covers = ["R1", "R2", "R5", "R8"]
+after = [6]
+hitl = false
+risk = "low"
+v6_key = "26"
+
+[[entry]]
+id = 27
+type = "story"
+title = "Add the helmfile command suite"
+description = "Cover R1/R2/R3 for helmfile with meaningful processing of suite-owned helmfile/chart inputs and asserted output/status through the candidate launcher under `test-contract.md`. Own any pinned dependencies independently and use isolated configuration without requiring a personal cluster or executing the helm app suite."
+verify = "Cover R1/R2/R3 for helmfile with meaningful processing of suite-owned helmfile/chart inputs and asserted output/status through the candidate launcher under `test-contract.md`. Own any pinned dependencies independently and use isolated configuration without requiring a personal cluster or executing the helm app suite."
+covers = ["R1", "R2", "R3", "R5", "R8"]
+after = [6]
+hitl = false
+risk = "low"
+v6_key = "27"
+
+[[entry]]
+id = 28
+type = "story"
+title = "Add the kubectl command suite"
+description = "Cover R1/R2/R3 for kubectl with meaningful Kubernetes object or API work and asserted output/status through the candidate launcher under `test-contract.md`. Supply isolated kubeconfig and any independently pinned local API fixture needed by the chosen behavior, with no personal cluster or credentials.\n\nHuman checkpoints: Pause after completion before dispatching another story."
+verify = "Cover R1/R2/R3 for kubectl with meaningful Kubernetes object or API work and asserted output/status through the candidate launcher under `test-contract.md`. Supply isolated kubeconfig and any independently pinned local API fixture needed by the chosen behavior, with no personal cluster or credentials."
+covers = ["R1", "R2", "R3", "R5", "R8"]
+after = [6]
+hitl = true
+risk = "low"
+v6_key = "28"
+
+[[entry]]
+id = 29
+type = "story"
+title = "Wire the dynamic per-app CI lane and stable gate"
+description = "Fulfil R4/R5/R6/R8 and `ci-contract.md` with PR/push/manual planning, prerequisite validation/build, one generic matrix job creating a fresh Linux amd64 VM per selected app, distinct invocation-scoped artifacts and the stable `catalogue-e2e` aggregate. Preserve offline/native checks, disable fail-fast, run without repository/service secrets, and verify exact app selection, missing/cancelled-result failure, empty-plan success, new-app discovery without workflow edits and measured timeout/concurrency/retention budgets.\n\nHuman checkpoints: Review the story spec before implementation. Pause after completion before dispatching another story."
+verify = "Fulfil R4/R5/R6/R8 and `ci-contract.md` with PR/push/manual planning, prerequisite validation/build, one generic matrix job creating a fresh Linux amd64 VM per selected app, distinct invocation-scoped artifacts and the stable `catalogue-e2e` aggregate. Preserve offline/native checks, disable fail-fast, run without repository/service secrets, and verify exact app selection, missing/cancelled-result failure, empty-plan success, new-app discovery without workflow edits and measured timeout/concurrency/retention budgets."
+covers = ["R1", "R4", "R5", "R6", "R8"]
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]
+hitl = true
+risk = "low"
+v6_key = "29"
+
+[[entry]]
+id = 30
+type = "story"
+title = "Separate catalogue image proposals and verify Renovate behavior"
+description = "Fulfil R7 under AD-8 by replacing broad catalogue grouping, preserving Go/Actions grouping and schedule, and validating extraction/proposal boundaries with the actual scheduled Renovate runtime. Demonstrate unrelated transitions stay separate, shared proposals require proven normalized identity plus exact current pins and identical target transitions, uncertainty falls back to separate app proposals, and each changed app receives its own candidate e2e execution.\n\nHuman checkpoints: Review the story spec before implementation. Pause after completion before dispatching another story."
+verify = "Fulfil R7 under AD-8 by replacing broad catalogue grouping, preserving Go/Actions grouping and schedule, and validating extraction/proposal boundaries with the actual scheduled Renovate runtime. Demonstrate unrelated transitions stay separate, shared proposals require proven normalized identity plus exact current pins and identical target transitions, uncertainty falls back to separate app proposals, and each changed app receives its own candidate e2e execution."
+covers = ["R7"]
+after = [29]
+hitl = true
+risk = "low"
+v6_key = "30"
+
+[[entry]]
+id = 31
+type = "story"
+title = "Complete acceptance evidence and required-check verification"
+description = "Demonstrate all SPEC success signals and companion acceptance cases on Linux amd64, including all 22 suites, environment/image-only candidate changes, app independence/scoping, fresh complete reruns, injected failure/readiness/cleanup cases and foreign-resource preservation. Verify the required `catalogue-e2e` branch rule and merge blocking, finish contributor authoring/fixture/one-app/all-app guidance, reconcile narrowly superseded native-launcher verification statements and record actual evidence/gaps in `docs/verification.md` without claiming other platforms or prescribing contributor host provisioning.\n\nHuman checkpoints: Pause after completion before dispatching another story."
+verify = "Demonstrate all SPEC success signals and companion acceptance cases on Linux amd64, including all 22 suites, environment/image-only candidate changes, app independence/scoping, fresh complete reruns, injected failure/readiness/cleanup cases and foreign-resource preservation. Verify the required `catalogue-e2e` branch rule and merge blocking, finish contributor authoring/fixture/one-app/all-app guidance, reconcile narrowly superseded native-launcher verification statements and record actual evidence/gaps in `docs/verification.md` without claiming other platforms or prescribing contributor host provisioning."
+covers = ["R1", "R2", "R4", "R5", "R6", "R7", "R8"]
+after = [29, 30]
+hitl = true
+risk = "low"
+v6_key = "31"
