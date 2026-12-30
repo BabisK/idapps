@@ -8,7 +8,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/BabisK/idapps/internal/e2e"
+	"github.com/eumorphon/idapps/internal/e2e"
 )
 
 func main() {

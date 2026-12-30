@@ -3,8 +3,8 @@ package main
 import (
 	"os"
 
-	"github.com/BabisK/idapps/cmd"
-	buildversion "github.com/BabisK/idapps/internal/version"
+	"github.com/eumorphon/idapps/cmd"
+	buildversion "github.com/eumorphon/idapps/internal/version"
 )
 
 var version string

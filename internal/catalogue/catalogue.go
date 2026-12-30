@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	catalogueschema "github.com/BabisK/idapps/catalogue"
+	catalogueschema "github.com/eumorphon/idapps/catalogue"
 	"github.com/distribution/reference"
 	"github.com/google/jsonschema-go/jsonschema"
 	"golang.org/x/mod/semver"

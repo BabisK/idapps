@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/BabisK/idapps/internal/catalogue"
+	"github.com/eumorphon/idapps/internal/catalogue"
 	"github.com/onsi/ginkgo/v2/types"
 )
 

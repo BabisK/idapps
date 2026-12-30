@@ -11,8 +11,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/BabisK/idapps/internal/storage"
-	"github.com/BabisK/idapps/internal/update"
+	"github.com/eumorphon/idapps/internal/storage"
+	"github.com/eumorphon/idapps/internal/update"
 )
 
 // Activate validates and installs the complete captured catalogue into isolated paths.

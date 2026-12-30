@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/BabisK/idapps/main/catalogue.schema.json",
+  "$id": "https://raw.githubusercontent.com/eumorphon/idapps/main/catalogue.schema.json",
   "title": "IDApps application catalogue version 1",
   "description": "Structural validation only; catalogue-format.md specifies semantic and state-dependent validation.",
   "type": "object",

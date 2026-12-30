@@ -10,7 +10,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/BabisK/idapps/internal/config"
+	"github.com/eumorphon/idapps/internal/config"
 )
 
 type Endpoint struct{ Context, Host string }

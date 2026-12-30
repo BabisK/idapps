@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/BabisK/idapps/internal/engine"
-	"github.com/BabisK/idapps/internal/storage"
+	"github.com/eumorphon/idapps/internal/engine"
+	"github.com/eumorphon/idapps/internal/storage"
 )
 
 // Isolation selects the physical engine before creating private launcher state.

@@ -5,7 +5,7 @@ package update
 import (
 	"path/filepath"
 
-	"github.com/BabisK/idapps/internal/storage"
+	"github.com/eumorphon/idapps/internal/storage"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )

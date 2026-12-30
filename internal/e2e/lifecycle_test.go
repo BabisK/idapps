@@ -10,8 +10,8 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/BabisK/idapps/internal/engine"
-	"github.com/BabisK/idapps/internal/storage"
+	"github.com/eumorphon/idapps/internal/engine"
+	"github.com/eumorphon/idapps/internal/storage"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )

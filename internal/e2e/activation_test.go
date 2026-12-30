@@ -7,8 +7,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/BabisK/idapps/internal/storage"
-	"github.com/BabisK/idapps/internal/update"
+	"github.com/eumorphon/idapps/internal/storage"
+	"github.com/eumorphon/idapps/internal/update"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )

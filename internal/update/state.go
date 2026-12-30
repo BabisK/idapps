@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/BabisK/idapps/internal/catalogue"
-	"github.com/BabisK/idapps/internal/storage"
+	"github.com/eumorphon/idapps/internal/catalogue"
+	"github.com/eumorphon/idapps/internal/storage"
 	"github.com/gofrs/flock"
 )
 

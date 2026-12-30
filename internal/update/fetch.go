@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/BabisK/idapps/internal/catalogue"
+	"github.com/eumorphon/idapps/internal/catalogue"
 )
 
 var commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
@@ -31,7 +31,7 @@ type Generation struct {
 
 func Fetch(ctx context.Context, version string) (*Generation, error) {
 	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: checkRedirect}
-	return fetch(ctx, client, version, "https://api.github.com/repos/BabisK/idapps/commits/main", "https://codeload.github.com/BabisK/idapps/zip/")
+	return fetch(ctx, client, version, "https://api.github.com/repos/eumorphon/idapps/commits/main", "https://codeload.github.com/eumorphon/idapps/zip/")
 }
 
 func checkRedirect(req *http.Request, via []*http.Request) error {

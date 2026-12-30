@@ -8,7 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/BabisK/idapps/internal/testutil"
+	"github.com/eumorphon/idapps/internal/testutil"
 	"net"
 	"os"
 	"os/exec"
@@ -21,9 +21,9 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/BabisK/idapps/internal/engine"
-	"github.com/BabisK/idapps/internal/storage"
-	"github.com/BabisK/idapps/internal/update"
+	"github.com/eumorphon/idapps/internal/engine"
+	"github.com/eumorphon/idapps/internal/storage"
+	"github.com/eumorphon/idapps/internal/update"
 )
 
 var _ = Describe("A Redis service on a local Docker engine", func() {

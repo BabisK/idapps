@@ -30,7 +30,7 @@ Before first update, app dispatch/list reports that no catalogue is installed an
 
 ## Fetching and activating a catalogue
 
-The source is the public `BabisK/idapps` repository, branch `main`, path `catalogue.json`. Resolve the branch head through GitHub's HTTPS API, then fetch that exact commit's raw file. Record the commit and SHA-256 of the downloaded bytes; the hash detects local corruption and is not an independent publisher signature. This prevents mixing revisions if `main` changes during a download. No Git installation, checkout, GitHub token or Docker connection is required.
+The source is the public `eumorphon/idapps` repository, branch `main`, path `catalogue.json`. Resolve the branch head through GitHub's HTTPS API, then fetch that exact commit's raw file. Record the commit and SHA-256 of the downloaded bytes; the hash detects local corruption and is not an independent publisher signature. This prevents mixing revisions if `main` changes during a download. No Git installation, checkout, GitHub token or Docker connection is required.
 
 Use HTTPS certificate verification, a finite request timeout and a maximum decoded document size of 5 MiB. Restrict fetching to the fixed GitHub API/raw-content source; do not follow downgrade or arbitrary-origin redirects. Report network, rate-limit, missing-file, validation and minimum-version errors distinctly. A transport failure is not an invitation to accept another source or pretend a cached catalogue is a successful update.
 
