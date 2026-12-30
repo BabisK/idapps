@@ -99,16 +99,20 @@ func TestCatalogueE2E(t *testing.T) {
 }
 
 var _ = Describe("psql", Label("app:psql"), func() {
-    It("reports SQL errors", func(ctx SpecContext) {
-        suite, err := e2e.CurrentSuite()
-        Expect(err).NotTo(HaveOccurred())
-        // Arrange an independently pinned, seeded dependency fixture here.
-        process, err := suite.Invoke(ctx, e2e.InvocationOptions{
-            Args: []string{"-v", "ON_ERROR_STOP=1", "-c", "invalid SQL"},
-            Timeout: 20 * time.Second,
+    When("the dependency has been seeded", func() {
+        It("returns ordered rows", func(ctx SpecContext) {
+            suite, err := e2e.CurrentSuite()
+            Expect(err).NotTo(HaveOccurred())
+            // Start the fixture and construct the connection argv here.
+            process, err := suite.Invoke(ctx, e2e.InvocationOptions{
+                Args:    args,
+                Stdin:   []byte("SELECT id, name FROM reference.items ORDER BY id;\n"),
+                Timeout: 20 * time.Second,
+            })
+            Expect(err).NotTo(HaveOccurred())
+            Expect(process.ExitCode).To(HaveValue(Equal(0)))
+            Expect(process.Stdout).To(Equal("1|apple\n2|pear\n"))
         })
-        Expect(err).NotTo(HaveOccurred())
-        Expect(*process.ExitCode).NotTo(Equal(0))
     })
 })
 ```
@@ -199,8 +203,26 @@ scenario locations and discovered coverage with incrementally received attempts.
 Failed attempts, skips, hook failures and missing final reports cannot be hidden
 by a final passing scenario or a zero child exit.
 
-This story supplies the shared harness and synthetic acceptance suites. All 22
-real app suites, the required catalogue CI lane and branch-rule acceptance remain
-later work. Existing repository planning is expected to reject missing real
-suites. No Docker compatibility claim for another platform follows from native
-compilation or offline tests.
+## Seeded PostgreSQL reference
+
+Use the [psql suite](../e2e/catalogue/psql/psql_test.go) as a starting point for
+a command suite. PostgreSQL is a dependency of this test and has its own image
+digest and [SQL seed](../e2e/catalogue/psql/seed.sql). The seed callback waits
+for a SQL connection before applying the checksummed file. The readiness
+callback verifies the seeded row count. The fixture uses an engine-assigned
+loopback port, so the launcher can reach it through the descriptor's host
+network. A generated password lives in a mode-0600 libpq passfile in the
+isolated working directory, which the descriptor mounts at `/postgres`.
+
+The suite sends SQL through stdin with `-f -` and checks exact ordered rows and
+exit status. The SQL-error case checks status 3, the missing relation diagnostic,
+and empty stdout even though a second statement follows the error. The runner
+collects fixture logs and cleans the fixture, passfile and command containers.
+When diagnosing a failure, inspect `psql.json` in the printed reports directory
+for the fixture phase, resolved image, stdout, stderr, status and cleanup outcome.
+
+The real suite inventory is still being built. Full inventory validation
+currently rejects apps without executable suites before starting Docker, even
+for the psql-only command above. Once inventory validation passes, the package
+and exact label restrict execution to psql. Discovery of all packages can run
+registration code, so put fixture acquisition inside managed execution hooks.
