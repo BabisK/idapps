@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -220,6 +221,23 @@ func (s *Session) recordHelper(path string) error {
 	}
 	if !info.Mode().IsRegular() && info.Mode()&os.ModeSocket == 0 {
 		return fmt.Errorf("helper is not a regular file or socket")
+	}
+	if runtime.GOOS == "windows" {
+		// A path-based stat can defer resolving the file ID until SameFile.
+		// Capture the identity from a handle while the helper is registered.
+		file, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		opened, err := file.Stat()
+		if err != nil {
+			return err
+		}
+		if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+			return fmt.Errorf("helper %s changed during registration", path)
+		}
+		info = opened
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

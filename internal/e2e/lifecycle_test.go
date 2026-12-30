@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/BabisK/idapps/internal/engine"
@@ -17,6 +18,9 @@ import (
 
 var _ = Describe("session acquisition", func() {
 	It("binds a fresh installation to the selected engine and refuses reuse", func() {
+		if runtime.GOOS == "windows" {
+			Skip("session acquisition requires a Unix Docker endpoint")
+		}
 		root := GinkgoT().TempDir()
 		for _, d := range []string{"home", "cache", "config", "data", "docker"} {
 			Expect(os.Mkdir(filepath.Join(root, d), 0700)).To(Succeed())
@@ -46,6 +50,9 @@ var _ = Describe("session acquisition", func() {
 		Expect(err).NotTo(HaveOccurred())
 	})
 	It("fails when the endpoint has no stable engine identity", func() {
+		if runtime.GOOS == "windows" {
+			Skip("session acquisition requires a Unix Docker endpoint")
+		}
 		root := GinkgoT().TempDir()
 		for _, d := range []string{"home", "cache", "config", "data", "docker"} {
 			Expect(os.Mkdir(filepath.Join(root, d), 0700)).To(Succeed())

@@ -66,6 +66,9 @@ var _ = Describe("bounded launcher invocation", func() {
 
 })
 
+// renovate: catalogue-image
+const kubectlImage = "alpine/kubectl:1.38.0"
+
 var _ = Describe("captured launcher", Ordered, ContinueOnFailure, func() {
 	var root, revision, editedHash, personal, personalHash, socket, work, moduleCache string
 	var checkout *Checkout
@@ -189,7 +192,11 @@ var _ = Describe("captured launcher", Ordered, ContinueOnFailure, func() {
 			case strings.HasSuffix(r.URL.Path, "/containers/create"):
 				var body map[string]any
 				json.NewDecoder(r.Body).Decode(&body)
-				creates <- body
+				select {
+				case creates <- body:
+				case <-r.Context().Done():
+					return
+				}
 				io.WriteString(w, `{"Id":"fake-id1"}`)
 			case strings.HasSuffix(r.URL.Path, "/containers/redis/json") && foreignService.Load():
 				io.WriteString(w, `{"Id":"foreign-id","Config":{"Labels":{}},"State":{"Running":true}}`)
@@ -241,6 +248,12 @@ var _ = Describe("captured launcher", Ordered, ContinueOnFailure, func() {
 		work = filepath.Join(state.Root, "work")
 		Expect(os.Mkdir(work, 0700)).To(Succeed())
 
+	})
+	AfterEach(func() {
+		select {
+		case <-creates:
+		default:
+		}
 	})
 	It("captures the edited checkout and executes its modified source", func() {
 		Expect(checkout.Candidate.Revision).To(Equal(revision))
@@ -332,7 +345,11 @@ var _ = Describe("captured launcher", Ordered, ContinueOnFailure, func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(*p.ExitCode).To(Equal(0), p.Stderr)
 		Expect(obs).To(HaveLen(1))
-		Expect(obs[0].Image.Declared).To(Equal("alpine/kubectl:1.37.2"))
+		expectedImage := kubectlImage
+		if tagged, digest, pinned := strings.Cut(kubectlImage, "@"); pinned {
+			expectedImage = tagged[:strings.LastIndexByte(tagged, ':')] + "@" + digest
+		}
+		Expect(obs[0].Image.Declared).To(Equal(expectedImage))
 		body := <-creates
 		Expect(body["Env"]).To(ContainElement("KUBECONFIG=/.kube/config"))
 		Expect(body["Cmd"]).To(Equal([]any{"version"}))
