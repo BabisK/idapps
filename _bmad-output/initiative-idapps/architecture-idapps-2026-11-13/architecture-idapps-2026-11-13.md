@@ -1,6 +1,7 @@
 ---
 name: catalogue-e2e
 type: architecture-spine
+title: Architecture Spine — Catalogue e2e
 purpose: build-substrate
 altitude: feature
 paradigm: pipes-and-filters
