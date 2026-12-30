@@ -25,10 +25,12 @@
     },
     {
       "matchManagers": [
-        "custom.jsonata"
+        "custom.jsonata",
+        "custom.regex"
       ],
       "matchFileNames": [
-        "catalogue/*/app.json"
+        "catalogue/*/app.json",
+        "internal/e2e/*_test.go"
       ],
       "groupName": "catalogue images",
       "groupSlug": "catalogue-images",
@@ -47,6 +49,17 @@
       "datasourceTemplate": "docker",
       "versioningTemplate": "docker",
       "fileFormat": "json"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^internal/e2e/[^/]+_test\\.go$/"
+      ],
+      "matchStrings": [
+        "// renovate: catalogue-image\\r?\\nconst [A-Za-z_][A-Za-z0-9_]* = \"(?<depName>[^\"\\s]+?):(?<currentValue>[A-Za-z0-9_][A-Za-z0-9_.-]*)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?\""
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
     }
   ]
 }

@@ -41,6 +41,7 @@ var _ = Describe("comparison history and local changes", func() {
 			Expect(os.WriteFile(f, []byte(s), 0644)).To(Succeed())
 		}
 		run("init", "-q")
+		run("config", "core.autocrlf", "false")
 		write(".gitignore", "ignored\n")
 		write("catalogue/postgres/app.json", "old\n")
 		run("add", ".")
@@ -134,6 +135,7 @@ var _ = Describe("conservative Git comparisons", func() {
 			return strings.TrimSpace(string(b))
 		}
 		run("init", "-q")
+		run("config", "core.autocrlf", "false")
 		Expect(os.MkdirAll(filepath.Join(root, "catalogue/old"), 0755)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(root, "catalogue/old/app.json"), []byte("unchanged content\n"), 0644)).To(Succeed())
 		run("add", ".")

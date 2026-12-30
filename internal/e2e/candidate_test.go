@@ -45,7 +45,7 @@ var _ = Describe("checkout inventory", func() {
 		Expect(n).To(Equal(int64(32 * 1024)))
 		Expect(writer.max).To(Equal(32 * 1024))
 	})
-	It("includes ignored and untracked content, deletion, and executable mode", func() {
+	It("includes ignored and untracked content and deletion", func() {
 		p := filepath.Join(root, "ignored")
 		Expect(os.WriteFile(p, []byte("one"), 0600)).To(Succeed())
 		a, err := inventory(root, "")
@@ -54,14 +54,23 @@ var _ = Describe("checkout inventory", func() {
 		b, err := inventory(root, "")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(b).NotTo(Equal(a))
-		Expect(os.Chmod(p, 0700)).To(Succeed())
+		Expect(os.Remove(p)).To(Succeed())
 		c, err := inventory(root, "")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(c).NotTo(Equal(b))
-		Expect(os.Remove(p)).To(Succeed())
-		d, err := inventory(root, "")
+	})
+	It("includes changes to Unix executable bits", func() {
+		if runtime.GOOS == "windows" {
+			Skip("Windows os.Chmod cannot set Unix executable bits")
+		}
+		p := filepath.Join(root, "executable")
+		Expect(os.WriteFile(p, []byte("content"), 0600)).To(Succeed())
+		before, err := inventory(root, "")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(d).NotTo(Equal(c))
+		Expect(os.Chmod(p, 0700)).To(Succeed())
+		after, err := inventory(root, "")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(after).NotTo(Equal(before))
 	})
 	It("rejects symlinks rather than following them", func() {
 		if runtime.GOOS == "windows" {
