@@ -38,7 +38,7 @@ jobs:
             --mount "type=bind,source=$export_dir,target=/home/emulator/.aws/emulator" \
             -p 127.0.0.1:9297:9297 idapps-aws-emulator-fixture)
           trap 'docker rm -f "$id" >/dev/null; rm -rf -- "$export_dir"' EXIT
-          python3 - "$export_dir/9297" <<'PYTHON'
+          if ! python3 - "$export_dir/9297" <<'PYTHON'
           import http.client
           from pathlib import Path
           import ssl
@@ -64,6 +64,15 @@ jobs:
           else:
               sys.exit(f"Emulator readiness failed: {failure}")
           PYTHON
+          then
+            docker inspect --format 'running={{.State.Running}} exit={{.State.ExitCode}}' "$id"
+            find "$export_dir" -maxdepth 2 -printf '%P\n'
+            docker logs --tail 30 "$id" > "$export_dir/startup.log" 2>&1
+            if grep -Eq '^error: unexpected argument' "$export_dir/startup.log"; then
+              echo "The emulator rejected a startup argument."
+            fi
+            exit 1
+          fi
           docker logs "$id" > "$export_dir/startup.log" 2>&1
           grep -Eiq 'telemetry.{0,30}(off|disabled)' "$export_dir/startup.log"
           echo "Verified HTTPS health and telemetry opt-out."
