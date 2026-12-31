@@ -1,0 +1,70 @@
+name: Story 9 Docker evidence
+on:
+  push:
+    branches: [verify/story-9-postgres]
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Run postgres through the candidate launcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          docker version
+          git worktree add --detach "$RUNNER_TEMP/candidate" HEAD^
+          cd "$RUNNER_TEMP/candidate"
+          git rev-parse HEAD
+          go mod download
+          for descriptor in catalogue/*/app.json; do
+            app=${descriptor#catalogue/}
+            app=${app%/app.json}
+            if [[ -d "e2e/catalogue/$app" ]]; then
+              continue
+            fi
+            mkdir -p "e2e/catalogue/$app"
+            cat > "e2e/catalogue/$app/sentinel_test.go" <<GO
+          package sentinel_test
+          import (
+            "testing"
+            "github.com/eumorphon/idapps/internal/e2e"
+            . "github.com/onsi/ginkgo/v2"
+          )
+          func TestCatalogueE2E(t *testing.T) { e2e.RunCatalogueSuite(t, "$app") }
+          var _ = BeforeSuite(func() { panic("unrelated suite setup: $app") })
+          var _ = Describe("$app", Label("app:$app"), func() {
+            It("detects unrelated execution", func() { panic("unrelated scenario: $app") })
+          })
+          GO
+          done
+          test -z "$(git diff --name-only HEAD)"
+          IDAPPS_CATALOGUE_E2E=1 go run ./tools/catalogue-run -app postgres -module-cache "$(go env GOMODCACHE)" -reports "$RUNNER_TEMP/postgres-evidence"
+          test "$(ls "$RUNNER_TEMP/postgres-evidence")" = postgres.json
+          jq -e --arg rev "$(git rev-parse HEAD)" '
+            .app == "postgres" and .candidate.revision == $rev and
+            .platform.os == "linux" and .platform.arch == "amd64" and
+            .job.status == "passed" and .cleanup.status == "passed" and
+            (.fixtures | length) == 0 and
+            (.scenarios | map([.app, .status])) == [["postgres","passed"],["postgres","passed"]] and
+            (.processes | map(.exit_code)) == [0,0,0] and
+            (.app_images | length) >= 1
+          ' "$RUNNER_TEMP/postgres-evidence/postgres.json"
+          test -z "$(docker container ls -a --filter 'name=^/postgres$' -q)"
+          test -z "$(docker volume ls --filter 'name=^postgres$' -q)"
+      - name: Upload Story 9 reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: story9-postgres-evidence
+          path: |
+            ${{ runner.temp }}/postgres-evidence/*.json
+            ${{ runner.temp }}/postgres-evidence.plan.json
