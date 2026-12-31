@@ -666,6 +666,7 @@ var _ = Describe("session proxy safety boundaries", func() {
 		l, err := net.Listen("unix", socket)
 		Expect(err).NotTo(HaveOccurred())
 		var owner, app, created atomic.Value
+		var commandGone atomic.Bool
 		owner.Store("install")
 		app.Store("app")
 		created.Store("time")
@@ -676,6 +677,10 @@ var _ = Describe("session proxy safety boundaries", func() {
 			}
 			if strings.HasPrefix(r.URL.Path, "/volumes/") {
 				fmt.Fprintf(w, `{"Name":"data","CreatedAt":%q,"Labels":{"io.idapps.installation":%q,"io.idapps.app":%q}}`, created.Load(), owner.Load(), app.Load())
+				return
+			}
+			if commandGone.Load() {
+				w.WriteHeader(http.StatusNotFound)
 				return
 			}
 			fmt.Fprintf(w, `{"Id":"service-id","Config":{"Labels":{"io.idapps.installation":%q,"io.idapps.app":%q}}}`, owner.Load(), app.Load())
@@ -692,6 +697,14 @@ var _ = Describe("session proxy safety boundaries", func() {
 		Expect(o.verifyCreate(context.Background(), "service", body, labels)).To(Succeed())
 		Expect(o.verifyMutation(mutation)).To(Succeed())
 		Expect(o.verifyMutation(volumeDelete)).To(Succeed())
+		commandGone.Store(true)
+		s.containers["command-id"] = containerOwnership{anonymous: true}
+		commandDelete, _ := http.NewRequest("DELETE", "http://docker/containers/command-id", nil)
+		foreignDelete, _ := http.NewRequest("DELETE", "http://docker/containers/foreign-id", nil)
+		Expect(o.verifyMutation(commandDelete)).To(MatchError(errAcquiredContainerGone))
+		Expect(o.verifyMutation(foreignDelete)).To(HaveOccurred())
+		Expect(o.verifyMutation(foreignDelete)).NotTo(MatchError(errAcquiredContainerGone))
+		commandGone.Store(false)
 		for _, pair := range [][2]string{{"", "app"}, {"foreign", "app"}, {"install", ""}, {"install", "other"}} {
 			owner.Store(pair[0])
 			app.Store(pair[1])
