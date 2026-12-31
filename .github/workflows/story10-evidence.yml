@@ -1,7 +1,7 @@
 name: Story 10 Docker evidence
 on:
   push:
-    branches: [verify/story-10-pg_dump]
+    branches: [verify/story-10-pg-dump]
 permissions:
   contents: read
 jobs:
@@ -21,7 +21,7 @@ jobs:
           set -euo pipefail
           test "$(uname -m)" = x86_64
           docker version
-          git worktree add --detach "$RUNNER_TEMP/candidate" HEAD^
+          git worktree add --detach "$RUNNER_TEMP/candidate" c1fcae3
           cd "$RUNNER_TEMP/candidate"
           git rev-parse HEAD
           go mod download
