@@ -1,0 +1,74 @@
+name: Story 8 Docker evidence
+on:
+  push:
+    branches: [verify/story-8-aws]
+permissions:
+  contents: read
+jobs:
+  aws:
+    permissions:
+      contents: read
+      packages: read
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Run aws through the candidate launcher
+        env:
+          IDAPPS_E2E_GHCR_USER: ${{ github.actor }}
+          IDAPPS_E2E_GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          docker version
+          git worktree add --detach "$RUNNER_TEMP/candidate" HEAD^
+          cd "$RUNNER_TEMP/candidate"
+          git rev-parse HEAD
+          go mod download
+          for descriptor in catalogue/*/app.json; do
+            app=${descriptor#catalogue/}
+            app=${app%/app.json}
+            if [[ -d "e2e/catalogue/$app" ]]; then
+              continue
+            fi
+            mkdir -p "e2e/catalogue/$app"
+            cat > "e2e/catalogue/$app/sentinel_test.go" <<GO
+          package sentinel_test
+          import (
+            "testing"
+            "github.com/eumorphon/idapps/internal/e2e"
+            . "github.com/onsi/ginkgo/v2"
+          )
+          func TestCatalogueE2E(t *testing.T) { e2e.RunCatalogueSuite(t, "$app") }
+          var _ = BeforeSuite(func() { panic("unrelated suite setup: $app") })
+          var _ = Describe("$app", Label("app:$app"), func() {
+            It("detects unrelated execution", func() { panic("unrelated scenario: $app") })
+          })
+          GO
+          done
+          test -z "$(git diff --name-only HEAD)"
+          IDAPPS_CATALOGUE_E2E=1 go run ./tools/catalogue-run -app aws -module-cache "$(go env GOMODCACHE)" -reports "$RUNNER_TEMP/aws-evidence"
+          test "$(ls "$RUNNER_TEMP/aws-evidence")" = aws.json
+          jq -e --arg rev "$(git rev-parse HEAD)" '
+            .app == "aws" and .candidate.revision == $rev and
+            .platform.os == "linux" and .platform.arch == "amd64" and
+            .job.status == "passed" and .cleanup.status == "passed" and
+            (.fixtures | length) > 0 and
+            (.fixtures | all(.name == "aws-emulator")) and
+            (.scenarios | length) > 0 and
+            (.scenarios | all(.app == "aws" and .status == "passed"))
+          ' "$RUNNER_TEMP/aws-evidence/aws.json"
+      - name: Upload Story 8 reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: story8-aws-evidence
+          path: |
+            ${{ runner.temp }}/aws-evidence/*.json
+            ${{ runner.temp }}/aws-evidence.plan.json
