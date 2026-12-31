@@ -95,7 +95,8 @@ var _ = Describe("fixture execution", func() {
 				body = `{"Id":"fixture-id"}`
 			case "/containers/fixture-id/json":
 				_, port, _ := net.SplitHostPort(endpoint)
-				body = fmt.Sprintf(`{"Id":"fixture-id","NetworkSettings":{"Ports":{%q:[{"HostIp":"127.0.0.1","HostPort":%q}]}}}`, spec.Port+"/tcp", port)
+				containerPort := strings.TrimLeft(spec.Port, "0")
+				body = fmt.Sprintf(`{"Id":"fixture-id","NetworkSettings":{"Ports":{%q:[{"HostIp":"127.0.0.1","HostPort":%q}]}}}`, containerPort+"/tcp", port)
 			case "/containers/fixture-id":
 				if r.Method == http.MethodDelete {
 					status = http.StatusNoContent

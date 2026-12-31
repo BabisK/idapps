@@ -5,6 +5,9 @@ on:
     paths:
       - e2e/catalogue/aws/fixture/**
       - .github/workflows/aws-emulator-fixture.yml
+  push:
+    branches:
+      - test/story-8-aws-emulator
   workflow_dispatch:
 
 permissions:
