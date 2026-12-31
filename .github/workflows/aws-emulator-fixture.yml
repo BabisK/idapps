@@ -7,6 +7,7 @@ on:
       - .github/workflows/aws-emulator-fixture.yml
   push:
     branches:
+      - verify/story-8-publish
       - test/story-8-aws-emulator
   workflow_dispatch:
 
@@ -77,17 +78,17 @@ jobs:
           grep -Eiq 'telemetry.{0,30}(off|disabled)' "$export_dir/startup.log"
           echo "Verified HTTPS health and telemetry opt-out."
       - name: Save verified fixture for publishing
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/verify/story-8-publish')
         run: docker save idapps-aws-emulator-fixture | gzip > "$RUNNER_TEMP/fixture.tar.gz"
       - uses: actions/upload-artifact@v7
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/verify/story-8-publish')
         with:
           name: aws-emulator-fixture
           path: ${{ runner.temp }}/fixture.tar.gz
           retention-days: 1
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/verify/story-8-publish')
     needs: build
     runs-on: ubuntu-26.04
     permissions:
