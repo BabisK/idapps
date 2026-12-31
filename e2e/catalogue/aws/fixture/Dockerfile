@@ -6,7 +6,8 @@ RUN --network=none --mount=type=bind,source=aws-emulator-1.0.1517-1-x86_64.rpm,t
     && test "$(rpm -q aws-emulator)" = aws-emulator-1.0.1517-1.x86_64 \
     && mkdir -p /home/emulator/.aws/emulator \
     && chown -R 1000:1000 /home/emulator \
-    && chmod 0700 /home/emulator /home/emulator/.aws /home/emulator/.aws/emulator
+    && chmod 0755 /home/emulator /home/emulator/.aws \
+    && chmod 0700 /home/emulator/.aws/emulator
 USER 1000:1000
 ENV HOME=/home/emulator EMULATOR_BIND_ADDRESS=0.0.0.0 EMULATOR_TELEMETRY=off
 ENTRYPOINT ["aws-emulator"]
