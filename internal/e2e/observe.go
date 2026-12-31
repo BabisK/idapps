@@ -20,6 +20,8 @@ import (
 	"github.com/eumorphon/idapps/internal/engine"
 )
 
+var errAcquiredContainerGone = errors.New("acquired container already removed")
+
 // Observation identifies the image allocated to a created container, even if it is later removed.
 type Observation struct {
 	ContainerID string
@@ -234,6 +236,10 @@ func startObserverWithSession(dir string, endpoint engine.Endpoint, session *Ses
 				return
 			}
 			if err := o.verifyMutation(r); err != nil {
+				if errors.Is(err, errAcquiredContainerGone) {
+					http.Error(w, "container already removed", http.StatusNotFound)
+					return
+				}
 				o.addAcquisitionError(err)
 				http.Error(w, "unowned Docker mutation", http.StatusForbidden)
 				return
@@ -501,8 +507,13 @@ func (o *observer) verifyMutation(r *http.Request) error {
 				return err
 			}
 			o.session.mu.Lock()
-			owned, ok := o.session.containers[v.ID]
+			owned, ok := o.session.containers[target]
 			o.session.mu.Unlock()
+			// Docker can auto-remove an acquired command container before its
+			// deferred delete. Return a local 404 without forwarding the request.
+			if !exists && ok && owned.anonymous && r.Method == http.MethodDelete {
+				return errAcquiredContainerGone
+			}
 			if !exists || !ok || v.ID == "" || target != v.ID || (!owned.anonymous && (v.Config == nil || v.Config.Labels["io.idapps.installation"] != o.session.Installation || v.Config.Labels["io.idapps.app"] != owned.app)) {
 				return fmt.Errorf("unowned container mutation")
 			}

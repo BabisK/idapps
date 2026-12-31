@@ -1,0 +1,109 @@
+name: AWS Emulator fixture
+
+on:
+  pull_request:
+    paths:
+      - e2e/catalogue/aws/fixture/**
+      - .github/workflows/aws-emulator-fixture.yml
+  push:
+    branches:
+      - test/story-8-aws-emulator
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify and build the fixture
+        run: |
+          context=$(mktemp -d)
+          git rev-parse HEAD
+          uname -m
+          docker version
+          bash e2e/catalogue/aws/fixture/prepare.sh "$context"
+          docker buildx build --platform linux/amd64 --network=none --load \
+            -t idapps-aws-emulator-fixture "$context"
+          docker run --rm --entrypoint rpm idapps-aws-emulator-fixture -q aws-emulator
+      - name: Check emulator startup and HTTPS
+        run: |
+          export_dir=$(mktemp -d)
+          id=$(docker run -d --user "$(id -u):$(id -g)" \
+            --mount "type=bind,source=$export_dir,target=/home/emulator/.aws/emulator" \
+            -p 127.0.0.1:9297:9297 idapps-aws-emulator-fixture)
+          trap 'docker rm -f "$id" >/dev/null; rm -rf -- "$export_dir"' EXIT
+          if ! python3 - "$export_dir/9297" <<'PYTHON'
+          import http.client
+          from pathlib import Path
+          import ssl
+          import sys
+          import time
+
+          exports = Path(sys.argv[1])
+          for attempt in range(30):
+              connection = None
+              try:
+                  context = ssl.create_default_context(cafile=str(exports / "ca.pem"))
+                  connection = http.client.HTTPSConnection("127.0.0.1", 9297, context=context, timeout=2)
+                  connection.request("GET", "/__admin/health")
+                  if connection.getresponse().status == 200 and (exports / "emulator_credentials").stat().st_size:
+                      break
+                  failure = "health or credential export is not ready"
+              except (OSError, http.client.HTTPException) as error:
+                  failure = str(error)
+              finally:
+                  if connection is not None:
+                      connection.close()
+              time.sleep(1)
+          else:
+              sys.exit(f"Emulator readiness failed: {failure}")
+          PYTHON
+          then
+            docker inspect --format 'running={{.State.Running}} exit={{.State.ExitCode}}' "$id"
+            find "$export_dir" -maxdepth 2 -printf '%P\n'
+            docker logs --tail 30 "$id" > "$export_dir/startup.log" 2>&1
+            if grep -Eq '^error: unexpected argument' "$export_dir/startup.log"; then
+              echo "The emulator rejected a startup argument."
+            fi
+            exit 1
+          fi
+          docker logs "$id" > "$export_dir/startup.log" 2>&1
+          grep -Eiq 'telemetry.{0,30}(off|disabled)' "$export_dir/startup.log"
+          echo "Verified HTTPS health and telemetry opt-out."
+      - name: Save verified fixture for publishing
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        run: docker save idapps-aws-emulator-fixture | gzip > "$RUNNER_TEMP/fixture.tar.gz"
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        with:
+          name: aws-emulator-fixture
+          path: ${{ runner.temp }}/fixture.tar.gz
+          retention-days: 1
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-26.04
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: aws-emulator-fixture
+          path: ${{ runner.temp }}
+      - name: Publish the Linux amd64 fixture
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          docker load -i "$RUNNER_TEMP/fixture.tar.gz"
+          image="ghcr.io/eumorphon/idapps-aws-emulator-fixture"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag idapps-aws-emulator-fixture "$image:$GITHUB_SHA"
+          docker push --platform linux/amd64 "$image:$GITHUB_SHA"
+          docker image inspect "$image:$GITHUB_SHA" --format '{{json .RepoDigests}}'

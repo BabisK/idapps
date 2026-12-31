@@ -95,7 +95,8 @@ var _ = Describe("fixture execution", func() {
 				body = `{"Id":"fixture-id"}`
 			case "/containers/fixture-id/json":
 				_, port, _ := net.SplitHostPort(endpoint)
-				body = fmt.Sprintf(`{"Id":"fixture-id","NetworkSettings":{"Ports":{"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":%q}]}}}`, port)
+				containerPort := strings.TrimLeft(spec.Port, "0")
+				body = fmt.Sprintf(`{"Id":"fixture-id","NetworkSettings":{"Ports":{%q:[{"HostIp":"127.0.0.1","HostPort":%q}]}}}`, containerPort+"/tcp", port)
 			case "/containers/fixture-id":
 				if r.Method == http.MethodDelete {
 					status = http.StatusNoContent
@@ -142,6 +143,39 @@ var _ = Describe("fixture execution", func() {
 			return nil
 		}}
 	})
+	When("the fixture requests a fixed loopback mapping", func() {
+		BeforeEach(func() {
+			_, port, err := net.SplitHostPort(endpoint)
+			Expect(err).NotTo(HaveOccurred())
+			spec.Port = port
+			spec.FixedLoopbackPort = true
+		})
+
+		It("asks Docker for the same host port as the container port", func() {
+			Expect(listener.Close()).To(Succeed())
+			spec.Seed = nil
+			spec.Ready = func(_ context.Context, address string) error {
+				Expect(address).To(Equal(endpoint))
+				return nil
+			}
+			_, err := session.StartFixture(context.Background(), spec)
+			Expect(err).NotTo(HaveOccurred())
+			hostConfig := createBody["HostConfig"].(map[string]any)
+			Expect(hostConfig["PortBindings"]).To(Equal(map[string]any{
+				spec.Port + "/tcp": []any{map[string]any{"HostIp": "127.0.0.1", "HostPort": spec.Port}},
+			}))
+		})
+
+		It("fails before creating a container if a listener already owns the port", func() {
+			_, err := session.StartFixture(context.Background(), spec)
+			Expect(err).To(MatchError(ContainSubstring("port availability: loopback port")))
+			Expect(requests).NotTo(ContainElement("POST /containers/create"))
+			conn, err := net.DialTimeout("tcp", endpoint, time.Second)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(conn.Close()).To(Succeed())
+		})
+	})
+
 	It("starts a fixture, seeds it, probes its reachable endpoint and records redacted evidence", func() {
 		out, err := session.StartFixture(context.Background(), spec)
 		Expect(err).NotTo(HaveOccurred())

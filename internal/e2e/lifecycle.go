@@ -39,8 +39,9 @@ type Session struct {
 type volumeOwnership struct{ app, createdAt string }
 
 type containerOwnership struct {
-	app       string
-	anonymous bool
+	app          string
+	anonymous    bool
+	suppressLogs bool
 }
 
 // NewSession requires fresh isolated installation state and a reachable local engine.
@@ -172,7 +173,7 @@ func (s *Session) fence(ctx context.Context) error {
 
 // recordContainer is called only with an exact ID returned by this session's
 // acquisition request. Service registrations additionally require its app label.
-func (s *Session) recordContainer(id, app string, anonymous bool) error {
+func (s *Session) recordContainer(id, app string, anonymous bool, suppressLogs ...bool) error {
 	if id == "" || (!anonymous && app == "") {
 		return fmt.Errorf("incomplete container acquisition evidence")
 	}
@@ -181,10 +182,10 @@ func (s *Session) recordContainer(id, app string, anonymous bool) error {
 	if s.pending == 0 {
 		return fmt.Errorf("container registration outside acquisition")
 	}
-	if previous, ok := s.containers[id]; ok && previous != (containerOwnership{app, anonymous}) {
+	if previous, ok := s.containers[id]; ok && previous != (containerOwnership{app: app, anonymous: anonymous, suppressLogs: len(suppressLogs) != 0 && suppressLogs[0]}) {
 		return fmt.Errorf("conflicting container acquisition evidence")
 	}
-	s.containers[id] = containerOwnership{app, anonymous}
+	s.containers[id] = containerOwnership{app: app, anonymous: anonymous, suppressLogs: len(suppressLogs) != 0 && suppressLogs[0]}
 	return nil
 }
 
@@ -208,7 +209,7 @@ func (s *Session) recordVolume(name, app string, absent bool, labels map[string]
 
 // recordHelper records an already-created file or socket under the owned state
 // tree. Its identity is checked again before removal.
-func (s *Session) recordHelper(path string) error {
+func (s *Session) recordHelper(path string, allowDir ...bool) error {
 	if !filepath.IsAbs(path) {
 		return fmt.Errorf("helper path must be absolute")
 	}
@@ -219,7 +220,7 @@ func (s *Session) recordHelper(path string) error {
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() && info.Mode()&os.ModeSocket == 0 {
+	if !info.Mode().IsRegular() && info.Mode()&os.ModeSocket == 0 && !(len(allowDir) != 0 && allowDir[0] && info.IsDir()) {
 		return fmt.Errorf("helper is not a regular file or socket")
 	}
 	if runtime.GOOS == "windows" {
