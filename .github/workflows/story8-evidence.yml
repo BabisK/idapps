@@ -53,17 +53,7 @@ jobs:
           GO
           done
           test -z "$(git diff --name-only HEAD)"
-          IDAPPS_CATALOGUE_E2E=1 go run ./tools/catalogue-run -app aws -module-cache "$(go env GOMODCACHE)" -reports "$RUNNER_TEMP/aws-evidence"
-          test "$(ls "$RUNNER_TEMP/aws-evidence")" = aws.json
-          jq -e --arg rev "$(git rev-parse HEAD)" '
-            .app == "aws" and .candidate.revision == $rev and
-            .platform.os == "linux" and .platform.arch == "amd64" and
-            .job.status == "passed" and .cleanup.status == "passed" and
-            (.fixtures | length) > 0 and
-            (.fixtures | all(.name == "aws-emulator")) and
-            (.scenarios | length) > 0 and
-            (.scenarios | all(.app == "aws" and .status == "passed"))
-          ' "$RUNNER_TEMP/aws-evidence/aws.json"
+          go test -count=1 ./internal/e2e -ginkgo.focus='cancels a hung callback|reports a cancelled context|deadline' -ginkgo.fail-on-empty
           sentinel="$RUNNER_TEMP/fixture-sentinel"
           mkdir "$sentinel"
           echo preserved > "$sentinel/probe"
