@@ -13,7 +13,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
+	"regexp"
 	"sort"
 	"strconv"
 	"time"
@@ -68,6 +70,9 @@ type FixtureSpec struct {
 	BuildInputs, SeedInputs  map[string][]byte
 	Checksums, SeedChecksums map[string]string
 	Port                     string
+	FixedLoopbackPort        bool
+	ExportTarget             string
+	ReadyExport              func(context.Context, string, string) error
 	Env                      []string
 	Command                  []string
 	Timeout                  time.Duration
@@ -80,6 +85,7 @@ type FixtureSpec struct {
 type FixtureExecution struct {
 	Fixture     Fixture
 	Endpoint    string
+	ExportDir   string
 	Diagnostics []Diagnostic
 }
 
@@ -101,6 +107,8 @@ func (e *redactedFixtureError) Unwrap() error { return e.cause }
 
 // StartFixture acquires one anonymous container on the session's engine. The
 // caller must always close the session, including after a failed setup.
+var fixtureExportTarget = regexp.MustCompile(`^(/[A-Za-z0-9_.-]+)+$`)
+
 func (s *Session) StartFixture(ctx context.Context, spec FixtureSpec) (out FixtureExecution, retErr error) {
 	out.Fixture = Fixture{Name: spec.Name, Images: []Image{}}
 	clean := fixtureRedactor(spec.Redact)
@@ -109,7 +117,7 @@ func (s *Session) StartFixture(ctx context.Context, spec FixtureSpec) (out Fixtu
 		out.Diagnostics = append(out.Diagnostics, Diagnostic{Kind: kind, Message: stage + ": " + safe.Error()})
 		return out, &FixtureError{Stage: stage, Err: safe}
 	}
-	if spec.Name == "" || spec.Timeout <= 0 || spec.Ready == nil {
+	if spec.Name == "" || spec.Timeout <= 0 || (spec.Ready == nil && spec.ReadyExport == nil) {
 		return fail("validation", DiagnosticExecution, fmt.Errorf("name, positive timeout and readiness callback are required"))
 	}
 	if spec.Port == "" || strings.Trim(spec.Port, "0123456789") != "" {
@@ -120,6 +128,14 @@ func (s *Session) StartFixture(ctx context.Context, spec FixtureSpec) (out Fixtu
 		return fail("validation", DiagnosticExecution, fmt.Errorf("TCP port must be between 1 and 65535"))
 	}
 	spec.Port = strconv.Itoa(portNumber)
+	if spec.ExportTarget != "" {
+		if !fixtureExportTarget.MatchString(spec.ExportTarget) || path.Clean(spec.ExportTarget) != spec.ExportTarget ||
+			spec.ReadyExport == nil || spec.Ready != nil || os.Getuid() <= 0 {
+			return fail("validation", DiagnosticExecution, fmt.Errorf("export requires a clean absolute container path, export readiness and a nonroot host user"))
+		}
+	} else if spec.ReadyExport != nil {
+		return fail("validation", DiagnosticExecution, fmt.Errorf("export readiness requires an export target"))
+	}
 	building := len(spec.BuildInputs) > 0
 	if building {
 		if spec.Image != "" {
@@ -161,6 +177,18 @@ func (s *Session) StartFixture(ctx context.Context, spec FixtureSpec) (out Fixtu
 	if err = s.sameEngine(ctx); err != nil {
 		return fail("acquisition", DiagnosticExecution, err)
 	}
+	hostPort := ""
+	if spec.FixedLoopbackPort {
+		hostPort = spec.Port
+		listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", hostPort))
+		if err != nil {
+			return fail("port availability", DiagnosticExecution, fmt.Errorf("loopback port %s unavailable: %w", hostPort, err))
+		}
+		if err := listener.Close(); err != nil {
+			return fail("port availability", DiagnosticExecution, err)
+		}
+	}
+	// The engine must still acquire the binding atomically when it starts the container.
 	imageRef := spec.Image
 	declared := spec.Image
 	if building {
@@ -205,7 +233,27 @@ func (s *Session) StartFixture(ctx context.Context, spec FixtureSpec) (out Fixtu
 	}
 	out.Fixture.Images[0].Resolved = &imageInfo.ID
 	port := spec.Port + "/tcp"
-	body, _ := json.Marshal(map[string]any{"Image": imageInfo.ID, "Env": spec.Env, "Cmd": spec.Command, "ExposedPorts": map[string]any{port: map[string]any{}}, "HostConfig": map[string]any{"PortBindings": map[string]any{port: []map[string]string{{"HostIp": "127.0.0.1", "HostPort": ""}}}}})
+	hostConfig := map[string]any{"PortBindings": map[string]any{port: []map[string]string{{"HostIp": "127.0.0.1", "HostPort": hostPort}}}}
+	create := map[string]any{"Image": imageInfo.ID, "Env": spec.Env, "Cmd": spec.Command, "ExposedPorts": map[string]any{port: map[string]any{}}, "HostConfig": hostConfig}
+	if spec.ExportTarget != "" {
+		if s.State == nil || s.State.Root != s.State.ownedRoot {
+			return fail("export", DiagnosticExecution, fmt.Errorf("owned isolation required"))
+		}
+		if err := isolatedDir(s.State.Root, s.State.Root); err != nil {
+			return fail("export", DiagnosticExecution, err)
+		}
+		exportDir, err := os.MkdirTemp(s.State.Root, "fixture-export-")
+		if err != nil {
+			return fail("export", DiagnosticExecution, err)
+		}
+		if err := s.recordHelper(exportDir, true); err != nil {
+			return fail("export", DiagnosticExecution, errors.Join(err, os.Remove(exportDir)))
+		}
+		out.ExportDir = exportDir
+		create["User"] = fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
+		hostConfig["Mounts"] = []map[string]string{{"Type": "bind", "Source": exportDir, "Target": spec.ExportTarget}}
+	}
+	body, _ := json.Marshal(create)
 	if err = s.sameEngine(ctx); err != nil {
 		return fail("create", DiagnosticExecution, err)
 	}
@@ -213,7 +261,7 @@ func (s *Session) StartFixture(ctx context.Context, spec FixtureSpec) (out Fixtu
 	if err != nil {
 		return fail("create", DiagnosticExecution, err)
 	}
-	createdID, decodeErr := fixtureCreateID(resp.Body, func(id string) error { return s.recordContainer(id, "", true) })
+	createdID, decodeErr := fixtureCreateID(resp.Body, func(id string) error { return s.recordContainer(id, "", true, spec.ExportTarget != "") })
 	resp.Body.Close()
 	if decodeErr != nil {
 		return fail("create", DiagnosticExecution, fmt.Errorf("invalid container create response: %w", decodeErr))
@@ -222,6 +270,9 @@ func (s *Session) StartFixture(ctx context.Context, spec FixtureSpec) (out Fixtu
 		return fail("create", DiagnosticExecution, fmt.Errorf("missing container ID"))
 	}
 	defer func() {
+		if spec.ExportTarget != "" {
+			return
+		}
 		logCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		err := s.sameEngine(logCtx)
@@ -272,6 +323,9 @@ func (s *Session) StartFixture(ctx context.Context, spec FixtureSpec) (out Fixtu
 	if err != nil || p < 1 || p > 65535 {
 		return fail("endpoint", DiagnosticExecution, fmt.Errorf("invalid host port"))
 	}
+	if spec.FixedLoopbackPort && bindings[0].HostPort != hostPort {
+		return fail("endpoint", DiagnosticExecution, fmt.Errorf("expected fixed loopback port %s", hostPort))
+	}
 	out.Endpoint = net.JoinHostPort("127.0.0.1", bindings[0].HostPort)
 	if spec.Seed != nil {
 		if err := spec.Seed(ctx, out.Endpoint, spec.SeedInputs); err != nil {
@@ -281,7 +335,12 @@ func (s *Session) StartFixture(ctx context.Context, spec FixtureSpec) (out Fixtu
 			return fail("seed", DiagnosticExecution, err)
 		}
 	}
-	if err := spec.Ready(ctx, out.Endpoint); err != nil {
+	if spec.ReadyExport != nil {
+		err = spec.ReadyExport(ctx, out.Endpoint, out.ExportDir)
+	} else {
+		err = spec.Ready(ctx, out.Endpoint)
+	}
+	if err != nil {
 		return fail("readiness", DiagnosticReadiness, err)
 	}
 	if err := ctx.Err(); err != nil {

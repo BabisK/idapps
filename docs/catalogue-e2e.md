@@ -226,3 +226,39 @@ currently rejects apps without executable suites before starting Docker, even
 for the psql-only command above. Once inventory validation passes, the package
 and exact label restrict execution to psql. Discovery of all packages can run
 registration code, so put fixture acquisition inside managed execution hooks.
+
+## AWS Emulator reference suite
+
+Use a Linux amd64 host with a local Docker Engine and run as a nonroot
+user with access to the Docker socket. Reserve TCP port 9297 on loopback for
+the suite. An existing listener causes setup to fail before the suite can
+send it requests.
+
+```sh
+IDAPPS_CATALOGUE_E2E=1 go test -count=1 ./e2e/catalogue/aws -args -ginkgo.label-filter=app:aws -ginkgo.fail-on-empty
+```
+
+The emulator writes a certificate authority, synthetic credentials and
+generated configuration under port directory `9297` inside the private
+fixture export. The suite copies the CA certificate and static credentials
+into its isolated `.aws`, then creates a local configuration for
+`us-east-1` and S3 path-style addressing. The launcher mounts those files at
+`/tmp/.aws`. Inspect the sanitized `aws.json` report for attempts,
+image identities and cleanup results. Keep the export and its signing key
+out of logs and uploaded artifacts.
+
+To refresh the image, update the versioned RPM URL, checksum and base manifest
+pin together. Prepare the build context with a verified AWS signature, then
+build with Docker BuildKit on Linux amd64.
+
+```sh
+context=$(mktemp -d)
+bash e2e/catalogue/aws/fixture/prepare.sh "$context"
+docker buildx build --platform linux/amd64 --network=none --load \
+  -t idapps-aws-emulator-fixture "$context"
+```
+
+Record the recipe commit, context hashes, installed RPM version and the
+Linux amd64 manifest digest from the approved publish workflow for
+`ghcr.io/eumorphon/idapps-aws-emulator-fixture`. Update the suite pin and rerun
+the AWS scenarios and cleanup checks on the new digest.

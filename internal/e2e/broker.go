@@ -239,14 +239,18 @@ func (b *executionBroker) serve(w http.ResponseWriter, r *http.Request) {
 				if err := b.addSecrets(f.Redact); err != nil {
 					return err
 				}
-				spec := FixtureSpec{Name: f.Name, Image: f.Image, BuildInputs: f.BuildInputs, SeedInputs: f.SeedInputs, Checksums: f.Checksums, SeedChecksums: f.SeedChecksums, Port: f.Port, Env: f.Env, Command: f.Command, Timeout: time.Duration(f.Timeout), Redact: b.knownSecrets()}
+				spec := FixtureSpec{Name: f.Name, Image: f.Image, BuildInputs: f.BuildInputs, SeedInputs: f.SeedInputs, Checksums: f.Checksums, SeedChecksums: f.SeedChecksums, Port: f.Port, FixedLoopbackPort: f.FixedLoopbackPort, ExportTarget: f.ExportTarget, Env: f.Env, Command: f.Command, Timeout: time.Duration(f.Timeout), Redact: b.knownSecrets()}
 				if f.Seed != "" {
 					spec.Seed = func(ctx context.Context, endpoint string, _ map[string][]byte) error {
-						return b.callback(ctx, f.Seed, endpoint)
+						return b.callback(ctx, f.Seed, endpoint, "")
 					}
 				}
-				if f.Ready != "" {
-					spec.Ready = func(ctx context.Context, endpoint string) error { return b.callback(ctx, f.Ready, endpoint) }
+				if f.Ready != "" && f.ExportTarget != "" {
+					spec.ReadyExport = func(ctx context.Context, endpoint, exportDir string) error {
+						return b.callback(ctx, f.Ready, endpoint, exportDir)
+					}
+				} else if f.Ready != "" {
+					spec.Ready = func(ctx context.Context, endpoint string) error { return b.callback(ctx, f.Ready, endpoint, "") }
 				}
 				fixture, err := b.session.StartFixture(ctx, spec)
 				b.mu.Lock()
@@ -309,7 +313,7 @@ func (b *executionBroker) addSecrets(secrets []string) error {
 	b.secrets = append(b.secrets, secrets...)
 	return nil
 }
-func (b *executionBroker) callback(ctx context.Context, callback, endpoint string) error {
+func (b *executionBroker) callback(ctx context.Context, callback, endpoint, exportDir string) error {
 	id, err := randomID()
 	if err != nil {
 		return err
@@ -321,7 +325,7 @@ func (b *executionBroker) callback(ctx context.Context, callback, endpoint strin
 	b.mu.Unlock()
 	defer func() { b.mu.Lock(); delete(b.pending, id); b.mu.Unlock() }()
 	select {
-	case b.callbacks <- callbackRequest{ID: id, Callback: callback, Endpoint: endpoint, Deadline: deadline.UnixNano()}:
+	case b.callbacks <- callbackRequest{ExportDir: exportDir, ID: id, Callback: callback, Endpoint: endpoint, Deadline: deadline.UnixNano()}:
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-b.ctx.Done():

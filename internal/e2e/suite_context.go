@@ -23,7 +23,7 @@ type SuiteContext struct {
 	manifest              managedManifest
 	client                *http.Client
 	mu                    sync.Mutex
-	callbacks             map[string]func(context.Context, string) error
+	callbacks             map[string]func(context.Context, string, string) error
 	sequence              int
 }
 
@@ -41,7 +41,7 @@ func newSuiteContext(m managedManifest) *SuiteContext {
 	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", m.Socket)
 	}, MaxConnsPerHost: 8}
-	return &SuiteContext{App: m.App, WorkDir: m.WorkDir, HomeDir: m.HomeDir, Invocation: m.Plan.Invocation, Candidate: m.Plan.Candidate, manifest: m, client: &http.Client{Transport: tr}, callbacks: map[string]func(context.Context, string) error{}}
+	return &SuiteContext{App: m.App, WorkDir: m.WorkDir, HomeDir: m.HomeDir, Invocation: m.Plan.Invocation, Candidate: m.Plan.Candidate, manifest: m, client: &http.Client{Transport: tr}, callbacks: map[string]func(context.Context, string, string) error{}}
 }
 
 func (s *SuiteContext) request(ctx context.Context, path string, input, output any) (retErr error) {
@@ -109,8 +109,8 @@ func (s *SuiteContext) Invoke(ctx context.Context, opt InvocationOptions) (Proce
 }
 
 func (s *SuiteContext) StartFixture(ctx context.Context, spec FixtureSpec) (FixtureExecution, error) {
-	f := wireFixture{Name: spec.Name, Image: spec.Image, BuildInputs: spec.BuildInputs, SeedInputs: spec.SeedInputs, Checksums: spec.Checksums, SeedChecksums: spec.SeedChecksums, Port: spec.Port, Env: spec.Env, Command: spec.Command, Redact: spec.Redact, Timeout: int64(spec.Timeout)}
-	register := func(fn func(context.Context, string) error) (string, error) {
+	f := wireFixture{Name: spec.Name, Image: spec.Image, BuildInputs: spec.BuildInputs, SeedInputs: spec.SeedInputs, Checksums: spec.Checksums, SeedChecksums: spec.SeedChecksums, Port: spec.Port, FixedLoopbackPort: spec.FixedLoopbackPort, ExportTarget: spec.ExportTarget, Env: spec.Env, Command: spec.Command, Redact: spec.Redact, Timeout: int64(spec.Timeout)}
+	register := func(fn func(context.Context, string, string) error) (string, error) {
 		id, err := randomID()
 		if err != nil {
 			return "", err
@@ -122,13 +122,17 @@ func (s *SuiteContext) StartFixture(ctx context.Context, spec FixtureSpec) (Fixt
 	}
 	var err error
 	if spec.Seed != nil {
-		f.Seed, err = register(func(ctx context.Context, endpoint string) error { return spec.Seed(ctx, endpoint, spec.SeedInputs) })
+		f.Seed, err = register(func(ctx context.Context, endpoint, _ string) error { return spec.Seed(ctx, endpoint, spec.SeedInputs) })
 		if err != nil {
 			return FixtureExecution{}, err
 		}
 	}
-	if spec.Ready != nil {
-		f.Ready, err = register(spec.Ready)
+	if spec.ReadyExport != nil {
+		f.Ready, err = register(spec.ReadyExport)
+	} else if spec.Ready != nil {
+		f.Ready, err = register(func(ctx context.Context, endpoint, _ string) error { return spec.Ready(ctx, endpoint) })
+	}
+	if spec.Ready != nil || spec.ReadyExport != nil {
 		if err != nil {
 			return FixtureExecution{}, err
 		}
@@ -165,7 +169,7 @@ func (s *SuiteContext) serveCallbacks(ctx context.Context) {
 				answer <- fmt.Errorf("unknown callback")
 				return
 			}
-			answer <- fn(callbackCtx, cb.Endpoint)
+			answer <- fn(callbackCtx, cb.Endpoint, cb.ExportDir)
 		}()
 		var err error
 		select {

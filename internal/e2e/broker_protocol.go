@@ -43,14 +43,16 @@ type wireFixture struct {
 	BuildInputs, SeedInputs  map[string][]byte
 	Checksums, SeedChecksums map[string]string
 	Port                     string
+	FixedLoopbackPort        bool
+	ExportTarget             string
 	Env, Command, Redact     []string
 	Timeout                  int64
 	Seed, Ready              string
 }
 
 type callbackRequest struct {
-	ID, Callback, Endpoint string
-	Deadline               int64
+	ID, Callback, Endpoint, ExportDir string
+	Deadline                          int64
 }
 type callbackReply struct{ ID, Error string }
 type operationReply struct {

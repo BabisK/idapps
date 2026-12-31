@@ -64,6 +64,9 @@ func (s *Session) Cleanup(opt CleanupOptions) (CleanupResult, error) {
 	var errs []error
 	ctx, cancel = context.WithTimeout(context.Background(), opt.DiagnosticTimeout)
 	for _, id := range ids {
+		if containers[id].suppressLogs {
+			continue
+		}
 		if err := s.sameEngine(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("diagnostics %s: %w", id, err))
 			continue
@@ -198,7 +201,11 @@ func (s *Session) removeHelper(path string, original os.FileInfo) error {
 	if !os.SameFile(original, current) {
 		return fmt.Errorf("helper %s was replaced", path)
 	}
-	if err = os.Remove(path); err != nil && !os.IsNotExist(err) {
+	remove := os.Remove
+	if original.IsDir() {
+		remove = os.RemoveAll
+	}
+	if err = remove(path); err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	return nil
