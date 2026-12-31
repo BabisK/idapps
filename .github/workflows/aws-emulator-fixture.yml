@@ -38,16 +38,32 @@ jobs:
             --mount "type=bind,source=$export_dir,target=/home/emulator/.aws/emulator" \
             -p 127.0.0.1:9297:9297 idapps-aws-emulator-fixture)
           trap 'docker rm -f "$id" >/dev/null; rm -rf -- "$export_dir"' EXIT
-          for attempt in {1..30}; do
-            if curl --silent --fail --max-time 2 --noproxy '*' \
-              --cacert "$export_dir/9297/ca.pem" https://127.0.0.1:9297/__admin/health >/dev/null; then
-              break
-            fi
-            sleep 1
-          done
-          test -s "$export_dir/9297/emulator_credentials"
-          test "$(curl --silent --max-time 2 --noproxy '*' --output /dev/null --write-out '%{http_code}' \
-            --cacert "$export_dir/9297/ca.pem" https://127.0.0.1:9297/__admin/health)" = 200
+          python3 - "$export_dir/9297" <<'PYTHON'
+          import http.client
+          from pathlib import Path
+          import ssl
+          import sys
+          import time
+
+          exports = Path(sys.argv[1])
+          for attempt in range(30):
+              connection = None
+              try:
+                  context = ssl.create_default_context(cafile=str(exports / "ca.pem"))
+                  connection = http.client.HTTPSConnection("127.0.0.1", 9297, context=context, timeout=2)
+                  connection.request("GET", "/__admin/health")
+                  if connection.getresponse().status == 200 and (exports / "emulator_credentials").stat().st_size:
+                      break
+                  failure = "health or credential export is not ready"
+              except (OSError, http.client.HTTPException) as error:
+                  failure = str(error)
+              finally:
+                  if connection is not None:
+                      connection.close()
+              time.sleep(1)
+          else:
+              sys.exit(f"Emulator readiness failed: {failure}")
+          PYTHON
           docker logs "$id" > "$export_dir/startup.log" 2>&1
           grep -Eiq 'telemetry.{0,30}(off|disabled)' "$export_dir/startup.log"
           echo "Verified HTTPS health and telemetry opt-out."
