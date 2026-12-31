@@ -31,7 +31,7 @@ const endpoint = "https://127.0.0.1:9297"
 const caBundle = "/tmp/.aws/ca.pem"
 
 // Fill this pin from the verified Linux amd64 GHCR manifest before delivery.
-const fixtureImage = ""
+const fixtureImage = "ghcr.io/eumorphon/idapps-aws-emulator-fixture@sha256:cfc47e61fff2d09427cf1343d16cb4d5c96f32789df677b3c67c934c7b4aa64a"
 
 func TestCatalogueE2E(t *testing.T) { e2e.RunCatalogueSuite(t, "aws") }
 
