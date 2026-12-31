@@ -86,6 +86,27 @@ jobs:
           path: ${{ runner.temp }}/fixture.tar.gz
           retention-days: 1
 
+  psql-regression:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Run psql through the catalogue harness
+        env:
+          IDAPPS_CATALOGUE_E2E: "1"
+        run: |
+          reports="$RUNNER_TEMP/psql-reports"
+          mkdir -p "$reports"
+          go run ./tools/catalogue-run -app psql -module-cache "$(go env GOMODCACHE)" -reports "$reports"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: story-8-psql-report
+          path: ${{ runner.temp }}/psql-reports
+
   publish:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: build
