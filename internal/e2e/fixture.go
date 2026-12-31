@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -210,11 +211,28 @@ func (s *Session) StartFixture(ctx context.Context, spec FixtureSpec) (out Fixtu
 			return fail("build", DiagnosticFixtureBuild, err)
 		}
 	} else {
-		resp, err := s.fixtureRequest(ctx, http.MethodPost, "/images/create?fromImage="+url.QueryEscape(imageRef), nil, "")
+		auth := ""
+		const privateFixture = "ghcr.io/eumorphon/idapps-aws-emulator-fixture@sha256:"
+		if strings.HasPrefix(imageRef, privateFixture) {
+			user := os.Getenv("IDAPPS_E2E_GHCR_USER")
+			token := os.Getenv("IDAPPS_E2E_GHCR_TOKEN")
+			if user == "" || token == "" {
+				return fail("pull", DiagnosticPull, fmt.Errorf("AWS fixture requires IDAPPS_E2E_GHCR_USER and IDAPPS_E2E_GHCR_TOKEN"))
+			}
+			payload, err := json.Marshal(map[string]string{"username": user, "password": token, "serveraddress": "ghcr.io"})
+			if err != nil {
+				return fail("pull", DiagnosticPull, err)
+			}
+			auth = base64.URLEncoding.EncodeToString(payload)
+		}
+		resp, err := s.fixtureRequestWithAuth(ctx, http.MethodPost, "/images/create?fromImage="+url.QueryEscape(imageRef), nil, "", auth)
 		if err == nil {
 			_, err = fixtureStream(resp)
 		}
 		if err != nil {
+			if auth != "" {
+			err = fmt.Errorf("authenticated GHCR fixture pull failed")
+			}
 			return fail("pull", DiagnosticPull, err)
 		}
 	}
@@ -367,12 +385,19 @@ func fixtureRedactor(secrets []string) func(string) string {
 	return func(s string) string { return strings.ToValidUTF8(raw(s), "�") }
 }
 func (s *Session) fixtureRequest(ctx context.Context, method, endpoint string, body io.Reader, contentType string) (*http.Response, error) {
+	return s.fixtureRequestWithAuth(ctx, method, endpoint, body, contentType, "")
+}
+
+func (s *Session) fixtureRequestWithAuth(ctx context.Context, method, endpoint string, body io.Reader, contentType, auth string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, "http://docker"+endpoint, body)
 	if err != nil {
 		return nil, err
 	}
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
+	}
+	if auth != "" {
+		req.Header.Set("X-Registry-Auth", auth)
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {

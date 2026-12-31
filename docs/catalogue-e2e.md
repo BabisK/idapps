@@ -260,5 +260,9 @@ docker buildx build --platform linux/amd64 --network=none --load \
 
 Record the recipe commit, context hashes, installed RPM version and the
 Linux amd64 manifest digest from the approved publish workflow for
-`ghcr.io/eumorphon/idapps-aws-emulator-fixture`. Update the suite pin and rerun
+`ghcr.io/eumorphon/idapps-aws-emulator-fixture`. For AWS suite runs, supply
+`IDAPPS_E2E_GHCR_USER` and `IDAPPS_E2E_GHCR_TOKEN` to the harness with
+read access to that package. GitHub Actions can use its repository token
+with `packages: read` when the package grants the repository access.
+Update the suite pin and rerun
 the AWS scenarios and cleanup checks on the new digest.
