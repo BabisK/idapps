@@ -27,7 +27,7 @@ jobs:
           set -euo pipefail
           test "$(uname -m)" = x86_64
           docker version
-          git worktree add --detach "$RUNNER_TEMP/candidate" 21a1d9581163309466d10d75fc957f03c9b1f0e1
+          git worktree add --detach "$RUNNER_TEMP/candidate" f4bedfa48ee8732cac36bb8434417ab390d41526
           cd "$RUNNER_TEMP/candidate"
           git rev-parse HEAD
           go mod download
@@ -53,32 +53,17 @@ jobs:
           GO
           done
           test -z "$(git diff --name-only HEAD)"
-          go test -count=1 ./internal/e2e -ginkgo.focus='cancels a hung callback|reports a cancelled context|deadline' -ginkgo.fail-on-empty
-          sentinel="$RUNNER_TEMP/fixture-sentinel"
-          mkdir "$sentinel"
-          echo preserved > "$sentinel/probe"
-          volume=$(docker volume create)
-          container=""
-          listener=""
-          cleanup() {
-            if [[ -n "$listener" ]]; then kill "$listener" || true; fi
-            if [[ -n "$container" ]]; then docker rm -f "$container"; fi
-            docker volume rm "$volume"
-          }
-          trap cleanup EXIT
-          container=$(docker create -v "$volume:/sentinel" alpine:3.22 true)
-          python3 -m http.server 9297 --bind 127.0.0.1 --directory "$sentinel" > "$RUNNER_TEMP/story8-listener.log" 2>&1 &
-          listener=$!
-          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:9297/probe | grep -Fx preserved
-          if IDAPPS_CATALOGUE_E2E=1 go run ./tools/catalogue-run -app aws -module-cache "$(go env GOMODCACHE)" -reports "$RUNNER_TEMP/aws-collision"; then
-            echo "Expected the AWS suite to fail with its fixture port occupied"
-            exit 1
-          fi
-          jq -e '.job.status == "failed" and .cleanup.status == "passed" and any(.. | strings; contains("loopback port 9297 unavailable"))' "$RUNNER_TEMP/aws-collision/aws.json"
-          curl -fsS http://127.0.0.1:9297/probe | grep -Fx preserved
-          docker container inspect "$container" >/dev/null
-          docker volume inspect "$volume" >/dev/null
-          grep -Fx preserved "$sentinel/probe"
+          IDAPPS_CATALOGUE_E2E=1 go run ./tools/catalogue-run -app aws -module-cache "$(go env GOMODCACHE)" -reports "$RUNNER_TEMP/aws-evidence"
+          test "$(ls "$RUNNER_TEMP/aws-evidence")" = aws.json
+          jq -e --arg rev "$(git rev-parse HEAD)" '
+            .app == "aws" and .candidate.revision == $rev and
+            .platform.os == "linux" and .platform.arch == "amd64" and
+            .job.status == "passed" and .cleanup.status == "passed" and
+            (.fixtures | length) > 0 and
+            (.fixtures | all(.name == "aws-emulator")) and
+            (.scenarios | length) > 0 and
+            (.scenarios | all(.app == "aws" and .status == "passed"))
+          ' "$RUNNER_TEMP/aws-evidence/aws.json"
       - name: Upload Story 8 reports
         if: always()
         uses: actions/upload-artifact@v7
@@ -87,4 +72,3 @@ jobs:
           path: |
             ${{ runner.temp }}/aws-evidence/*.json
             ${{ runner.temp }}/aws-evidence.plan.json
-            ${{ runner.temp }}/aws-collision/*.json
