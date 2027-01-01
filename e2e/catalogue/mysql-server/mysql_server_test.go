@@ -103,6 +103,10 @@ var _ = Describe("mysql-server", Label("app:mysql-server"), Ordered, ContinueOnF
 			}).WithContext(ctx).WithTimeout(15 * time.Second).WithPolling(250 * time.Millisecond).
 				Should(MatchError(syscall.ECONNREFUSED))
 
+			removalCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
+			Expect(suite.WaitForAppContainersRemoved(removalCtx)).To(Succeed())
+
 			invoke(ctx, "start", 30*time.Second)
 			restarted := connect(ctx)
 			var name string

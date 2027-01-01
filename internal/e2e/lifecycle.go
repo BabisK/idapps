@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+ "time"
 
 	"github.com/eumorphon/idapps/internal/engine"
 	"github.com/eumorphon/idapps/internal/update"
@@ -249,5 +250,47 @@ func (s *Session) recordHelper(path string, allowDir ...bool) error {
 		s.helpers = map[string]os.FileInfo{}
 	}
 	s.helpers[path] = info
+	return nil
+}
+
+// waitForAppContainersRemoved waits for the selected app's recorded service
+// containers to disappear. It never removes or adopts Docker resources.
+func (s *Session) waitForAppContainersRemoved(ctx context.Context, app string) error {
+	s.mu.Lock()
+	var ids []string
+	for id, owner := range s.containers {
+		if owner.app == app && !owner.anonymous {
+			ids = append(ids, id)
+		}
+	}
+	s.mu.Unlock()
+	if len(ids) == 0 {
+		return fmt.Errorf("no tracked service container for %s", app)
+	}
+	if err := s.sameEngine(ctx); err != nil {
+		return err
+	}
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for _, id := range ids {
+		for {
+			resp, err := s.request(ctx, http.MethodGet, "/containers/"+url.PathEscape(id)+"/json")
+			if err != nil {
+				return fmt.Errorf("inspect container %s: %w", id, err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusNotFound {
+				break
+			}
+			if resp.StatusCode != http.StatusOK {
+				return fmt.Errorf("inspect container %s: HTTP %d", id, resp.StatusCode)
+			}
+			select {
+			case <-ctx.Done():
+				return fmt.Errorf("wait for container %s removal: %w", id, ctx.Err())
+			case <-ticker.C:
+			}
+		}
+	}
 	return nil
 }
