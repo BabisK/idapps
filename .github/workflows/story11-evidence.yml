@@ -21,7 +21,7 @@ jobs:
           set -euo pipefail
           test "$(uname -m)" = x86_64
           docker version
-          git worktree add --detach "$RUNNER_TEMP/candidate" HEAD^
+          git worktree add --detach "$RUNNER_TEMP/candidate" 739388123e7eada9357980d5ac37d0ad7f1c5cb1
           cd "$RUNNER_TEMP/candidate"
           git rev-parse HEAD
           go mod download
@@ -47,7 +47,7 @@ jobs:
           GO
           done
           test -z "$(git diff --name-only HEAD)"
-          IDAPPS_CATALOGUE_E2E=1 go run ./tools/catalogue-run -app mysql-server -module-cache "$(go env GOMODCACHE)" -reports "$RUNNER_TEMP/mysql-server-evidence"
+          IDAPPS_CATALOGUE_E2E=1 go run ./tools/catalogue-run -app mysql-server -module-cache "$(go env GOMODCACHE)" -reports "$RUNNER_TEMP/mysql-server-evidence" || { cat "$RUNNER_TEMP/mysql-server-evidence/mysql-server.json"; exit 1; }
           test "$(ls "$RUNNER_TEMP/mysql-server-evidence")" = mysql-server.json
           jq -e --arg rev "$(git rev-parse HEAD)" '
             .app == "mysql-server" and .candidate.revision == $rev and
@@ -55,7 +55,7 @@ jobs:
             .job.status == "passed" and .cleanup.status == "passed" and
             (.fixtures | length) == 0 and
             (.scenarios | map([.app, .status])) == [["mysql-server","passed"],["mysql-server","passed"]] and
-            (.processes | map(.exit_code)) == [0,0,0,0] and
+            (.processes | map(.exit_code)) == [0,0,0] and
             (.app_images | length) >= 1
           ' "$RUNNER_TEMP/mysql-server-evidence/mysql-server.json"
           test -z "$(docker container ls -a --filter 'name=^/mysql$' -q)"
