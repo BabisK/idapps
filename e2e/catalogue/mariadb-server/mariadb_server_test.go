@@ -3,7 +3,6 @@ package mariadbserver_test
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"net"
 	"syscall"
 	"testing"
