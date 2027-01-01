@@ -23,6 +23,7 @@ var _ = Describe("supervised catalogue broker", func() {
 	var removed atomic.Bool
 	var ctx context.Context
 	var cancel context.CancelFunc
+	var stopCallbacks func()
 	BeforeEach(func() {
 		if runtime.GOOS != "linux" {
 			Skip("managed runtime requires Linux")
@@ -69,7 +70,17 @@ var _ = Describe("supervised catalogue broker", func() {
 		var reply operationReply
 		Expect(child.request(ctx, "/hello", broker.manifest, &reply)).To(Succeed())
 		Expect(reply.Error).To(BeEmpty())
-		go child.serveCallbacks(ctx)
+		callbackCtx, cancelCallbacks := context.WithCancel(ctx)
+		callbacksDone := make(chan struct{})
+		go func() {
+			defer close(callbacksDone)
+			child.serveCallbacks(callbackCtx)
+		}()
+		stopCallbacks = func() {
+			cancelCallbacks()
+			<-callbacksDone
+		}
+		DeferCleanup(stopCallbacks)
 	})
 	It("runs seed and readiness while the fixture request is outstanding and retains parent cleanup authority", func() {
 		var callbacks atomic.Int32
@@ -83,13 +94,15 @@ var _ = Describe("supervised catalogue broker", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(callbacks.Load()).To(Equal(int32(2)))
 		Expect(fixture.Fixture.Logs).To(Equal("[REDACTED] logs"))
-		broker.close() // Simulate child disconnect: parent still owns the ledger.
+		// End child callback polling before closing the parent broker.
+		stopCallbacks()
+		broker.close()
 		cleanup, err := session.Cleanup(CleanupOptions{FenceTimeout: time.Second, DiagnosticTimeout: time.Second, RemovalTimeout: time.Second, Redact: broker.knownSecrets()})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(removed.Load()).To(BeTrue())
 		Expect(cleanup.Diagnostics).NotTo(BeEmpty())
 		Expect(result.Fixtures).To(HaveLen(1))
-		Expect(result.Job.Status).To(Equal(StatusPassed))
+		Expect(result.Job.Status).To(Equal(StatusPassed), "%v", result.Job.Diagnostics)
 	})
 	It("latches an ignored setup error without trusting the child outcome", func() {
 		_, err := child.StartFixture(ctx, FixtureSpec{Name: "invalid", Timeout: time.Second})
