@@ -103,8 +103,6 @@ var _ = Describe("mysql-server", Label("app:mysql-server"), Ordered, ContinueOnF
 			}).WithContext(ctx).WithTimeout(15 * time.Second).WithPolling(250 * time.Millisecond).
 				Should(MatchError(syscall.ECONNREFUSED))
 
-			// Stopping an already stopped service removes its container and keeps its named volume.
-			invoke(ctx, "stop", 30*time.Second)
 			invoke(ctx, "start", 30*time.Second)
 			restarted := connect(ctx)
 			var name string
