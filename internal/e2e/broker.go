@@ -192,6 +192,8 @@ func (b *executionBroker) serve(w http.ResponseWriter, r *http.Request) {
 					return err
 				}
 				return b.addSecrets(secrets)
+			case "/wait-for-app-containers-removed":
+				return b.session.waitForAppContainersRemoved(ctx, b.manifest.App)
 			case "/invoke":
 				var opt InvocationOptions
 				if err := decodeBroker(r.Body, &opt); err != nil {

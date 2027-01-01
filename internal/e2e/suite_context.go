@@ -108,6 +108,12 @@ func (s *SuiteContext) Invoke(ctx context.Context, opt InvocationOptions) (Proce
 	return out.Process, nil
 }
 
+// WaitForAppContainersRemoved waits for the selected app's service containers
+// to disappear from Docker before another launcher start.
+func (s *SuiteContext) WaitForAppContainersRemoved(ctx context.Context) error {
+	return s.request(ctx, "/wait-for-app-containers-removed", struct{}{}, nil)
+}
+
 func (s *SuiteContext) StartFixture(ctx context.Context, spec FixtureSpec) (FixtureExecution, error) {
 	f := wireFixture{Name: spec.Name, Image: spec.Image, BuildInputs: spec.BuildInputs, SeedInputs: spec.SeedInputs, Checksums: spec.Checksums, SeedChecksums: spec.SeedChecksums, Port: spec.Port, FixedLoopbackPort: spec.FixedLoopbackPort, ExportTarget: spec.ExportTarget, Env: spec.Env, Command: spec.Command, Redact: spec.Redact, Timeout: int64(spec.Timeout)}
 	register := func(fn func(context.Context, string, string) error) (string, error) {
