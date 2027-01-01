@@ -1,0 +1,78 @@
+name: Story 15 Docker evidence
+on:
+  push:
+    branches: [verify/story-15-redis-ci-fix]
+permissions:
+  contents: read
+jobs:
+  redis:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Run redis through the candidate launcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          docker version
+          git worktree add --detach "$RUNNER_TEMP/candidate" HEAD^
+          cd "$RUNNER_TEMP/candidate"
+          git rev-parse HEAD
+          go mod download
+          # The production inventory still requires all app suites.
+          # The sentinels below are solely for the focused isolation experiment.
+          if IDAPPS_CATALOGUE_E2E=1 go run ./tools/catalogue-run -app redis -module-cache "$(go env GOMODCACHE)" -reports "$RUNNER_TEMP/strict-redis"; then
+            echo "Expected the incomplete inventory to block execution"
+            exit 1
+          fi
+          for descriptor in catalogue/*/app.json; do
+            app=${descriptor#catalogue/}
+            app=${app%/app.json}
+            if [[ -d "e2e/catalogue/$app" ]]; then
+              continue
+            fi
+            mkdir -p "e2e/catalogue/$app"
+            cat > "e2e/catalogue/$app/sentinel_test.go" <<GO
+          package sentinel_test
+          import (
+            "testing"
+            "github.com/eumorphon/idapps/internal/e2e"
+            . "github.com/onsi/ginkgo/v2"
+          )
+          func TestCatalogueE2E(t *testing.T) { e2e.RunCatalogueSuite(t, "$app") }
+          var _ = BeforeSuite(func() { panic("unrelated suite setup: $app") })
+          var _ = Describe("$app", Label("app:$app"), func() {
+            It("detects unrelated execution", func() { panic("unrelated scenario: $app") })
+          })
+          GO
+          done
+          test -z "$(git diff --name-only HEAD)"
+          docker container ls -aq | sort > "$RUNNER_TEMP/containers.before"
+          docker volume ls -q | sort > "$RUNNER_TEMP/volumes.before"
+          IDAPPS_CATALOGUE_E2E=1 go run ./tools/catalogue-run -app redis -module-cache "$(go env GOMODCACHE)" -reports "$RUNNER_TEMP/redis-evidence" || { cat "$RUNNER_TEMP/redis-evidence/redis.json"; exit 1; }
+          test "$(ls "$RUNNER_TEMP/redis-evidence")" = redis.json
+          jq -e --arg rev "$(git rev-parse HEAD)" '
+            .app == "redis" and .candidate.revision == $rev and
+            .platform.os == "linux" and .platform.arch == "amd64" and
+            .job.status == "passed" and .cleanup.status == "passed" and
+            (.fixtures | length) == 0 and
+            (.scenarios | map([.app, .status])) == [["redis","passed"],["redis","passed"]] and
+            (.processes | map(.exit_code)) == [0,0,0] and
+            (.app_images | length) >= 1
+          ' "$RUNNER_TEMP/redis-evidence/redis.json"
+          docker container ls -aq | sort | diff "$RUNNER_TEMP/containers.before" -
+          docker volume ls -q | sort | diff "$RUNNER_TEMP/volumes.before" -
+      - name: Upload Story 15 reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: story15-redis-evidence
+          path: |
+            ${{ runner.temp }}/redis-evidence/*.json
+            ${{ runner.temp }}/redis-evidence.plan.json
