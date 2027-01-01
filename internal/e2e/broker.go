@@ -116,7 +116,7 @@ func (b *executionBroker) serve(w http.ResponseWriter, r *http.Request) {
 	b.mu.Lock()
 	id := r.Header.Get("X-IDApps-Request")
 	valid := !b.closing && r.Method == http.MethodPost && r.ContentLength >= 0 && r.ContentLength <= brokerBodyLimit && b.bytesRead+r.ContentLength <= 64<<20 && hex32.MatchString(id) && !b.seen[id] && len(b.seen) < brokerRequestLimit &&
-		r.Header.Get("Authorization") == "Bearer "***REDACTED***") == b.manifest.Plan.PlanID && r.Header.Get("X-IDApps-App") == b.manifest.App
+		r.Header.Get("Authorization") == "Bearer "+b.manifest.Capability && r.Header.Get("X-IDApps-Plan") == b.manifest.Plan.PlanID && r.Header.Get("X-IDApps-App") == b.manifest.App
 	if valid {
 		b.seen[id] = true
 		b.bytesRead += r.ContentLength
@@ -312,7 +312,7 @@ func (b *executionBroker) addSecrets(secrets []string) error {
 			return fmt.Errorf("secret exceeds limit")
 		}
 	}
-	b.secrets = ***REDACTED*** secrets...)
+	b.secrets = append(b.secrets, secrets...)
 	return nil
 }
 func (b *executionBroker) callback(ctx context.Context, callback, endpoint, exportDir string) error {
