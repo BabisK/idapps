@@ -70,6 +70,8 @@ var _ = Describe("supervised catalogue broker", func() {
 		var reply operationReply
 		Expect(child.request(ctx, "/hello", broker.manifest, &reply)).To(Succeed())
 		Expect(reply.Error).To(BeEmpty())
+	})
+	startCallbacks := func() {
 		callbackCtx, cancelCallbacks := context.WithCancel(ctx)
 		callbacksDone := make(chan struct{})
 		go func() {
@@ -81,8 +83,26 @@ var _ = Describe("supervised catalogue broker", func() {
 			<-callbacksDone
 		}
 		DeferCleanup(stopCallbacks)
-	})
+	}
 	It("runs seed and readiness while the fixture request is outstanding and retains parent cleanup authority", func() {
+		// Once the next poll starts, the child has received both reply acknowledgements.
+		transport := child.client.Transport.(*http.Transport)
+		repliesReceived := make(chan struct{})
+		polls := 0
+		child.client.Transport = fixtureRoundTrip(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/callback/next" {
+				polls++
+				if polls == 3 {
+					close(repliesReceived)
+					<-r.Context().Done()
+					return nil, r.Context().Err()
+				}
+			}
+			return transport.RoundTrip(r)
+		})
+		DeferCleanup(transport.CloseIdleConnections)
+		startCallbacks()
+
 		var callbacks atomic.Int32
 		fixture, err := child.StartFixture(ctx, FixtureSpec{Name: "db", Image: "docker.io/library/alpine@sha256:" + strings.Repeat("a", 64), Port: "8080", Timeout: time.Second, Redact: []string{"private-secret"}, Seed: func(ctx context.Context, endpoint string, _ map[string][]byte) error { callbacks.Add(1); return nil }, Ready: func(ctx context.Context, endpoint string) error {
 			callbacks.Add(1)
@@ -94,6 +114,7 @@ var _ = Describe("supervised catalogue broker", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(callbacks.Load()).To(Equal(int32(2)))
 		Expect(fixture.Fixture.Logs).To(Equal("[REDACTED] logs"))
+		Eventually(repliesReceived, time.Second).Should(BeClosed())
 		// End child callback polling before closing the parent broker.
 		stopCallbacks()
 		broker.close()
@@ -112,6 +133,7 @@ var _ = Describe("supervised catalogue broker", func() {
 		Expect(result.Job.Diagnostics).NotTo(BeEmpty())
 	})
 	It("cancels a hung callback and drains acquisition before cleanup", func() {
+		startCallbacks()
 		_, err := child.StartFixture(ctx, FixtureSpec{Name: "db", Image: "docker.io/library/alpine@sha256:" + strings.Repeat("a", 64), Port: "8080", Timeout: 50 * time.Millisecond, Ready: func(ctx context.Context, _ string) error { <-ctx.Done(); return ctx.Err() }})
 		Expect(err).To(HaveOccurred())
 		broker.close()
